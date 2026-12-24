@@ -1,0 +1,186 @@
+.cl-settings-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.cl-settings-stat {
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  transition: border-color 0.16s var(--ease-ui),
+    background-color 0.16s var(--ease-ui);
+}
+
+.cl-settings-stat:hover {
+  background-color: var(--bg-surface-hover);
+  border-color: rgba(134, 188, 37, 0.38);
+}
+
+.cl-settings-stat .cl-micro-text {
+  text-transform: uppercase;
+  font-size: 0.67rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.cl-settings-stat-val {
+  font-size: clamp(1.15rem, 2vw, 1.38rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  line-height: 1.15;
+}
+
+/* Barra de cuota estilo rail oscuro con progreso Deloitte Green */
+.cl-storage-bar {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  overflow: hidden;
+}
+
+.cl-storage-bar-fill {
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    var(--accent-primary-strong) 0%,
+    var(--accent-primary) 65%,
+    var(--color-success-text) 100%
+  );
+  border-radius: 999px;
+  box-shadow: 0 0 10px rgba(134, 188, 37, 0.4);
+  transition: width 0.3s var(--ease-ui);
+}
+
+/* Grilla de reportes exportables */
+.cl-export-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.72rem;
+}
+
+.cl-export-tile {
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 0.95rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.72rem;
+  transition: border-color 0.16s var(--ease-ui),
+    background-color 0.16s var(--ease-ui),
+    transform 0.14s var(--ease-ui),
+    box-shadow 0.16s var(--ease-ui);
+}
+
+.cl-export-tile:hover {
+  border-color: rgba(134, 188, 37, 0.48);
+  background-color: #26282d;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+}
+
+.cl-export-tile-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.cl-export-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background-color: rgba(134, 188, 37, 0.13);
+  border: 1px solid rgba(134, 188, 37, 0.3);
+  color: var(--color-success-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  flex-shrink: 0;
+  transition: transform 0.16s var(--ease-ui),
+    background-color 0.16s var(--ease-ui);
+}
+
+.cl-export-tile:hover .cl-export-icon {
+  transform: scale(1.06);
+  background-color: rgba(134, 188, 37, 0.2);
+}
+
+/* Vista previa de respaldo JSON */
+.cl-import-preview {
+  background-color: var(--bg-input);
+  border: 1px solid rgba(134, 188, 37, 0.48);
+  border-radius: var(--radius-sm);
+  padding: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.68rem;
+  box-shadow: 0 0 0 1px rgba(134, 188, 37, 0.1) inset;
+}
+
+/* Zona de peligro */
+.cl-danger-card {
+  border-color: rgba(239, 68, 68, 0.42);
+  border-left: 4px solid var(--color-danger);
+  background-color: rgba(239, 68, 68, 0.06);
+}
+
+.cl-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-input);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.14s var(--ease-ui),
+    background-color 0.14s var(--ease-ui);
+}
+
+.cl-check-row:hover {
+  border-color: var(--border-strong);
+  background-color: #16171a;
+}
+
+.cl-check-row input[type='checkbox'] {
+  accent-color: var(--accent-primary);
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+@media (min-width: 768px) {
+  .cl-settings-stats-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .cl-export-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cl-export-grid .cl-export-tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 1200px) {
+  .cl-export-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cl-export-grid .cl-export-tile:last-child:nth-child(odd) {
+    grid-column: auto;
+  }
+}

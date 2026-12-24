@@ -1,0 +1,403 @@
+:root {
+  /* Capas neutras estilo Discord Onyx / Deloitte Black (sin tinte azul) */
+  --bg-rail: #08090a;
+  --bg-sidebar: #101113;
+  --bg-body: #141517;
+  --bg-surface: #1b1c1f;
+  --bg-surface-elevated: #232428;
+  --bg-surface-hover: #2c2e33;
+  --bg-input: #0c0d0e;
+
+  --border-color: #2b2d32;
+  --border-strong: #3a3d44;
+  --border-subtle: rgba(134, 188, 37, 0.22);
+
+  /* Paleta Deloitte Green */
+  --accent-primary: #86bc25;
+  --accent-primary-hover: #97cf30;
+  --accent-primary-strong: #6ea119;
+  --accent-blue-deep: rgba(134, 188, 37, 0.14); /* alias compatible para vistas existentes */
+  --accent-glow: rgba(134, 188, 37, 0.22);
+  --on-accent: #090b06;
+
+  /* Tipografía de alto contraste */
+  --text-main: #f5f6f7;
+  --text-secondary: #c5c8cf;
+  --text-muted: #90959f;
+
+  /* Semánticos */
+  --color-success: #86bc25;
+  --color-success-text: #a2db3c;
+  --color-warning: #f59e0b;
+  --color-danger: #ef4444;
+  --color-info: #d4d7de;
+
+  /* Layout y safe-areas (iPhone / PWA) */
+  --topbar-height: 60px;
+  --bottomnav-height: 66px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* Radios y elevación */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.62);
+
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  background-color: var(--bg-body);
+  color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+body {
+  background-color: var(--bg-body);
+  color: var(--text-main);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    Helvetica, Arial, sans-serif;
+  line-height: 1.48;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+}
+
+::selection {
+  background-color: var(--accent-primary);
+  color: var(--on-accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+/* Scrollbar discreta estilo Discord */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2f3237;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #464a52;
+}
+
+/* Superficies base */
+.cl-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  color: var(--text-main);
+  box-shadow: var(--shadow-sm);
+}
+
+.cl-card-elevated {
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text-main);
+  box-shadow: var(--shadow-sm);
+}
+
+.cl-card-interactive {
+  transition: background-color 0.16s var(--ease-ui),
+    border-color 0.16s var(--ease-ui),
+    transform 0.12s var(--ease-ui),
+    box-shadow 0.16s var(--ease-ui);
+}
+
+.cl-card-interactive:hover {
+  background-color: var(--bg-surface-hover);
+  border-color: rgba(134, 188, 37, 0.5);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+}
+
+.cl-card-interactive:active {
+  transform: scale(0.988);
+}
+
+/* Botón primario Deloitte Green (texto negro para contraste óptimo WCAG AAA) */
+.cl-btn-accent {
+  background: linear-gradient(
+    135deg,
+    var(--accent-primary) 0%,
+    var(--accent-primary-strong) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--on-accent);
+  font-weight: 700;
+  letter-spacing: -0.005em;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.2) inset,
+    0 4px 12px rgba(134, 188, 37, 0.18);
+  transition: filter 0.15s var(--ease-ui), transform 0.1s var(--ease-ui),
+    box-shadow 0.16s var(--ease-ui);
+}
+
+.cl-btn-accent:hover,
+.cl-btn-accent:focus-visible {
+  background: linear-gradient(
+    135deg,
+    var(--accent-primary-hover) 0%,
+    var(--accent-primary) 100%
+  );
+  color: var(--on-accent);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.26) inset,
+    0 6px 16px rgba(134, 188, 37, 0.28);
+}
+
+.cl-btn-accent:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+.cl-btn-accent:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Botón secundario estilo Discord */
+.cl-btn-ghost {
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-main);
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  transition: background-color 0.15s var(--ease-ui),
+    border-color 0.15s var(--ease-ui), color 0.15s var(--ease-ui),
+    transform 0.1s var(--ease-ui);
+}
+
+.cl-btn-ghost:hover,
+.cl-btn-ghost:focus-visible {
+  background-color: var(--bg-surface-hover);
+  border-color: rgba(134, 188, 37, 0.55);
+  color: #ffffff;
+}
+
+.cl-btn-ghost:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+.cl-btn-ghost:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Ajuste sutil de botones outline-danger en dark mode */
+.btn-outline-danger {
+  --bs-btn-color: #f87171;
+  --bs-btn-border-color: rgba(239, 68, 68, 0.45);
+  --bs-btn-hover-bg: rgba(239, 68, 68, 0.16);
+  --bs-btn-hover-border-color: #ef4444;
+  --bs-btn-hover-color: #fca5a5;
+  --bs-btn-active-bg: rgba(239, 68, 68, 0.24);
+  --bs-btn-active-color: #ffffff;
+  border-radius: var(--radius-sm);
+}
+
+/* Inputs oscuros estilo Discord (16px evita auto-zoom en iOS Safari) */
+.form-control,
+.form-select {
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  border-radius: var(--radius-sm);
+  font-size: 16px;
+  transition: border-color 0.15s var(--ease-ui),
+    box-shadow 0.15s var(--ease-ui), background-color 0.15s var(--ease-ui);
+}
+
+.form-control:hover,
+.form-select:hover {
+  border-color: var(--border-strong);
+}
+
+.form-control::placeholder {
+  color: #6e737c;
+}
+
+.form-control:focus,
+.form-select:focus {
+  background-color: var(--bg-input);
+  color: #ffffff;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.form-control:-webkit-autofill,
+.form-control:-webkit-autofill:hover,
+.form-control:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text-main);
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-input) inset;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+.form-label {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  margin-bottom: 0.32rem;
+}
+
+/* Chips / filtros horizontales */
+.cl-chip-row {
+  display: flex;
+  gap: 0.45rem;
+  overflow-x: auto;
+  padding: 2px 0 0.3rem;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.cl-chip-row::-webkit-scrollbar {
+  display: none;
+}
+
+.cl-chip {
+  flex: 0 0 auto;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 0.36rem 0.85rem;
+  font-size: 0.82rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s var(--ease-ui),
+    border-color 0.14s var(--ease-ui), color 0.14s var(--ease-ui),
+    transform 0.1s var(--ease-ui);
+}
+
+.cl-chip:hover {
+  background-color: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+  color: #ffffff;
+}
+
+.cl-chip:active {
+  transform: scale(0.97);
+}
+
+.cl-chip.active {
+  background-color: rgba(134, 188, 37, 0.16);
+  border-color: var(--accent-primary);
+  color: var(--color-success-text);
+  font-weight: 600;
+}
+
+/* Badges de estado */
+.badge-estado-pendiente {
+  background-color: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.36);
+}
+
+.badge-estado-realizado {
+  background-color: rgba(134, 188, 37, 0.16);
+  color: #a2db3c;
+  border: 1px solid rgba(134, 188, 37, 0.42);
+}
+
+.badge-estado-cancelado {
+  background-color: rgba(239, 68, 68, 0.14);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.38);
+}
+
+/* Modales Bootstrap adaptados al tema Discord Onyx */
+.modal-content {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  color: var(--text-main);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.modal-header {
+  background-color: #16171a;
+  border-bottom: 1px solid var(--border-color);
+  padding: 0.95rem 1.2rem;
+}
+
+.modal-footer {
+  background-color: #16171a;
+  border-top: 1px solid var(--border-color);
+  padding: 0.85rem 1.2rem;
+}
+
+.btn-close-white {
+  opacity: 0.72;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.btn-close-white:hover {
+  opacity: 1;
+  transform: scale(1.05);
+}
+
+/* Código inline en dark */
+code {
+  background-color: rgba(134, 188, 37, 0.1);
+  border: 1px solid rgba(134, 188, 37, 0.24);
+  padding: 0.08rem 0.36rem;
+  border-radius: 5px;
+  font-size: 0.86em;
+}
+
+.text-muted-cl {
+  color: var(--text-muted) !important;
+}
+
+.text-accent {
+  color: var(--color-success-text) !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

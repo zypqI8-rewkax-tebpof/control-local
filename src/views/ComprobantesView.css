@@ -1,0 +1,279 @@
+.cl-comp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.cl-comp-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.cl-comp-kpi {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 0.85rem 0.95rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.16s var(--ease-ui),
+    background-color 0.16s var(--ease-ui), transform 0.14s var(--ease-ui);
+}
+
+.cl-comp-kpi::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    var(--accent-primary),
+    rgba(134, 188, 37, 0.15)
+  );
+  opacity: 0;
+  transition: opacity 0.18s var(--ease-ui);
+}
+
+.cl-comp-kpi:hover {
+  background-color: var(--bg-surface-elevated);
+  border-color: rgba(134, 188, 37, 0.4);
+  transform: translateY(-1px);
+}
+
+.cl-comp-kpi:hover::after {
+  opacity: 1;
+}
+
+.cl-comp-kpi-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.cl-comp-kpi-val {
+  font-size: clamp(1.05rem, 1.9vw, 1.32rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.18;
+  color: #ffffff;
+  overflow-wrap: anywhere;
+}
+
+.cl-comp-extra-currencies {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.cl-comp-currency-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 0.28rem 0.78rem;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.cl-comp-type-badge {
+  background-color: rgba(134, 188, 37, 0.14);
+  color: var(--color-success-text);
+  border: 1px solid rgba(134, 188, 37, 0.36);
+}
+
+.cl-comp-calc-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.68rem 0.7rem;
+  text-align: center;
+}
+
+.cl-comp-calc-strip > * + * {
+  border-left: 1px solid var(--border-color);
+  padding-left: 0.35rem;
+}
+
+.cl-comp-hero-amount {
+  background: linear-gradient(180deg, #101210 0%, #0b0c0d 100%);
+  border: 1px solid rgba(134, 188, 37, 0.32);
+  border-radius: var(--radius-md);
+  padding: 1rem 0.9rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  box-shadow: inset 0 1px 0 rgba(134, 188, 37, 0.16);
+}
+
+.cl-comp-hero-value {
+  font-size: clamp(1.45rem, 4vw, 1.85rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  color: #ffffff;
+}
+
+/* Tarjetas en grilla (compartida con Inicio) */
+.cl-comp-cards-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.68rem;
+}
+
+.cl-comp-card {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  text-align: left;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.88rem 0.95rem;
+  color: var(--text-main);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  transition: border-color 0.15s var(--ease-ui),
+    background-color 0.15s var(--ease-ui),
+    transform 0.12s var(--ease-ui),
+    box-shadow 0.16s var(--ease-ui);
+}
+
+.cl-comp-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background-color: var(--accent-primary);
+  opacity: 0;
+  transition: opacity 0.15s var(--ease-ui);
+}
+
+.cl-comp-card:hover {
+  border-color: rgba(134, 188, 37, 0.5);
+  background-color: var(--bg-surface-hover);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32);
+}
+
+.cl-comp-card:hover::before {
+  opacity: 1;
+}
+
+.cl-comp-card:active {
+  transform: scale(0.988);
+}
+
+.cl-comp-card-amount {
+  font-size: 1.04rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: var(--color-success-text);
+  white-space: nowrap;
+}
+
+.cl-comp-card-amount.negative {
+  color: #f87171;
+}
+
+/* Tabla responsive estilo Discord Onyx */
+.cl-comp-table {
+  --bs-table-bg: transparent;
+  --bs-table-color: var(--text-main);
+  --bs-table-border-color: var(--border-color);
+  --bs-table-hover-bg: var(--bg-surface-hover);
+  --bs-table-hover-color: #ffffff;
+  font-size: 0.84rem;
+  margin-bottom: 0;
+}
+
+.cl-comp-table thead th {
+  background-color: #131417;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+  padding: 0.72rem 0.65rem;
+}
+
+.cl-comp-table tbody tr {
+  cursor: pointer;
+  transition: background-color 0.12s var(--ease-ui);
+}
+
+.cl-comp-table tbody tr:hover td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent-primary);
+}
+
+.cl-comp-table tbody td {
+  vertical-align: middle;
+  padding: 0.7rem 0.65rem;
+}
+
+/* Panel de filtros avanzados */
+.cl-comp-adv-filters {
+  background-color: rgba(12, 13, 14, 0.68);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem;
+}
+
+@media (max-width: 390px) {
+  .cl-comp-calc-strip {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.45rem;
+  }
+
+  .cl-comp-calc-strip > * + * {
+    border-left: none;
+    border-top: 1px solid var(--border-color);
+    padding-left: 0;
+    padding-top: 0.4rem;
+  }
+}
+
+@media (min-width: 768px) {
+  .cl-comp-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 992px) {
+  .cl-comp-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.8rem;
+  }
+}
+
+@media (min-width: 1280px) {
+  .cl-comp-cards-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
