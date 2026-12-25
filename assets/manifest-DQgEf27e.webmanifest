@@ -1,0 +1,38 @@
+{
+  "name": "Control Local — Inventarios y Comprobantes",
+  "short_name": "Control Local",
+  "description": "Gestión offline de inventarios, conteos y comprobantes con base local.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#141517",
+  "theme_color": "#101113",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "./cl.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
