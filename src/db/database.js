@@ -22,6 +22,21 @@ db.version(2).stores({
   config: 'clave',
 });
 
+db.version(3).stores({
+  inventarios:
+    '++id, titulo, lugar, fecha, hora, tipo, solicitadoPor, responsable, estado, creadoEn, actualizadoEn',
+  inventarioItems:
+    '++id, inventarioId, codigo, descripcion, unidad, cantidadSistema, cantidadFisica, diferencia',
+  comprobantes:
+    '++id, inventarioId, tipo, numero, timbrado, fecha, proveedor, ruc, moneda, montoTotal, categoria, creadoEn, actualizadoEn',
+  arqueos:
+    '++id, fecha, hora, caja, responsable, turno, estado, moneda, diferencia, creadoEn, actualizadoEn',
+  config: 'clave',
+});
+
+export const BACKUP_APP_ID = 'control-local';
+export const BACKUP_FORMAT_VERSION = 3;
+
 export const ESTADOS_INVENTARIO = [
   {
     value: 'pendiente',
@@ -46,6 +61,38 @@ export const ESTADOS_INVENTARIO = [
 export const ESTADO_META = Object.fromEntries(
   ESTADOS_INVENTARIO.map((item) => [item.value, item])
 );
+
+export const ESTADOS_ARQUEO = [
+  {
+    value: 'pendiente',
+    label: 'Pendiente',
+    badgeClass: 'badge-estado-pendiente',
+    dotColor: '#fbbf24',
+  },
+  {
+    value: 'realizado',
+    label: 'Realizado',
+    badgeClass: 'badge-estado-realizado',
+    dotColor: '#7cd458',
+  },
+  {
+    value: 'cancelado',
+    label: 'Cancelado',
+    badgeClass: 'badge-estado-cancelado',
+    dotColor: '#f28b8b',
+  },
+];
+
+export const ESTADO_ARQUEO_META = Object.fromEntries(
+  ESTADOS_ARQUEO.map((item) => [item.value, item])
+);
+
+export const TURNOS_ARQUEO = [
+  { value: 'Mañana', label: 'Mañana' },
+  { value: 'Tarde', label: 'Tarde' },
+  { value: 'Cierre', label: 'Cierre' },
+  { value: 'Sorpresa', label: 'Sorpresa' },
+];
 
 export const TIPOS_INVENTARIO = [
   { value: 'programado', label: 'Programado' },
@@ -110,19 +157,36 @@ export function obtenerFechaHoyISO() {
 }
 
 /**
- * Elimina un inventario y todos sus ítems de conteo en una sola transacción.
+ * Elimina un inventario, todos sus ítems y desvincula comprobantes asociados
+ * en una sola transacción.
  */
 export async function eliminarInventarioConItems(inventarioId) {
-  await db.transaction('rw', db.inventarios, db.inventarioItems, async () => {
-    await db.inventarioItems.where('inventarioId').equals(inventarioId).delete();
-    await db.inventarios.delete(inventarioId);
-  });
+  const id =
+    typeof inventarioId === 'string' && /^\d+$/.test(inventarioId)
+      ? Number(inventarioId)
+      : inventarioId;
+
+  await db.transaction(
+    'rw',
+    [db.inventarios, db.inventarioItems, db.comprobantes],
+    async () => {
+      await db.inventarioItems.where('inventarioId').equals(id).delete();
+      await db.comprobantes
+        .where('inventarioId')
+        .equals(id)
+        .modify({ inventarioId: null });
+      await db.inventarios.delete(id);
+    }
+  );
 }
 
-function blobToBase64(blob) {
+/**
+ * Convierte un Blob a Data URL (Base64).
+ */
+export function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onloadend = () =>
+    reader.onload = () =>
       resolve(typeof reader.result === 'string' ? reader.result : '');
     reader.onerror = () =>
       reject(reader.error || new Error('No se pudo leer el archivo adjunto.'));
@@ -130,41 +194,65 @@ function blobToBase64(blob) {
   });
 }
 
-function base64ToBlob(dataUrl, fallbackType = 'application/octet-stream') {
+/**
+ * Convierte un Data URL (Base64) a Blob de forma segura.
+ * Devuelve null si el formato es inválido o está corrupto.
+ */
+export function dataUrlToBlob(dataUrl, fallbackType = 'application/octet-stream') {
   if (!dataUrl || typeof dataUrl !== 'string') return null;
   const commaIndex = dataUrl.indexOf(',');
   if (commaIndex === -1) return null;
 
   const header = dataUrl.slice(0, commaIndex);
-  const base64Data = dataUrl.slice(commaIndex + 1);
+  const base64Data = dataUrl.slice(commaIndex + 1).replace(/\s+/g, '');
   const mimeMatch = header.match(/data:([^;]+);base64/i);
   const mimeType = mimeMatch ? mimeMatch[1] : fallbackType;
 
-  const binary = atob(base64Data);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
+  try {
+    const binary = atob(base64Data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mimeType });
+  } catch {
+    return null;
   }
-  return new Blob([bytes], { type: mimeType });
 }
 
 export async function exportarRespaldoJSON() {
-  const [inventariosRaw, inventarioItems, comprobantesRaw, config] =
+  const [inventariosRaw, inventarioItems, comprobantesRaw, arqueos, configRaw] =
     await Promise.all([
       db.inventarios.toArray(),
       db.inventarioItems.toArray(),
       db.comprobantes.toArray(),
+      db.arqueos.toArray(),
       db.config.toArray(),
     ]);
+
+  let adjuntosIncluidos = 0;
 
   const inventarios = await Promise.all(
     inventariosRaw.map(async (inv) => {
       const { respaldoBlob, ...resto } = inv;
       if (respaldoBlob instanceof Blob) {
-        const respaldoBase64 = await blobToBase64(respaldoBlob);
-        return { ...resto, respaldoBase64 };
+        const respaldoBase64 = await blobToDataUrl(respaldoBlob);
+        adjuntosIncluidos += 1;
+        return {
+          ...resto,
+          respaldoNombre: resto.respaldoNombre || 'respaldo',
+          respaldoTipo: resto.respaldoTipo || respaldoBlob.type || 'application/octet-stream',
+          respaldoTamano: resto.respaldoTamano || respaldoBlob.size || 0,
+          respaldoBase64,
+        };
       }
-      return { ...resto, respaldoBase64: null };
+      return {
+        ...resto,
+        respaldoNombre: '',
+        respaldoTipo: '',
+        respaldoTamano: 0,
+        respaldoBase64: null,
+      };
     })
   );
 
@@ -172,81 +260,137 @@ export async function exportarRespaldoJSON() {
     comprobantesRaw.map(async (comp) => {
       const { adjuntoBlob, ...resto } = comp;
       if (adjuntoBlob instanceof Blob) {
-        const adjuntoBase64 = await blobToBase64(adjuntoBlob);
-        return { ...resto, adjuntoBase64 };
+        const adjuntoBase64 = await blobToDataUrl(adjuntoBlob);
+        adjuntosIncluidos += 1;
+        return {
+          ...resto,
+          adjuntoNombre: resto.adjuntoNombre || 'comprobante',
+          adjuntoTipo: resto.adjuntoTipo || adjuntoBlob.type || 'application/octet-stream',
+          adjuntoTamano: resto.adjuntoTamano || adjuntoBlob.size || 0,
+          adjuntoBase64,
+        };
       }
-      return { ...resto, adjuntoBase64: null };
+      return {
+        ...resto,
+        adjuntoNombre: '',
+        adjuntoTipo: '',
+        adjuntoTamano: 0,
+        adjuntoBase64: null,
+      };
     })
   );
 
   const exportadoEn = new Date().toISOString();
-  await db.config.put({ clave: 'ultimoRespaldo', valor: exportadoEn });
+  const registroUltimo = { clave: 'ultimoRespaldo', valor: exportadoEn };
+  await db.config.put(registroUltimo);
+
+  const config = [
+    ...configRaw.filter((entry) => entry?.clave !== 'ultimoRespaldo'),
+    registroUltimo,
+  ];
 
   return {
-    app: 'control-local',
-    version: 2,
+    app: BACKUP_APP_ID,
+    version: BACKUP_FORMAT_VERSION,
     exportadoEn,
-    datos: {
+    incluyeAdjuntos: true,
+    resumen: {
+      inventarios: inventarios.length,
+      inventarioItems: inventarioItems.length,
+      comprobantes: comprobantes.length,
+      arqueos: arqueos.length,
+      config: config.length,
+      adjuntosIncluidos,
+    },
+    data: {
       inventarios,
       inventarioItems,
       comprobantes,
+      arqueos,
       config,
     },
   };
 }
 
 export async function importarRespaldoJSON(payload) {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('El archivo no corresponde a un respaldo válido de Control Local.');
+  }
+
+  if (payload.app && payload.app !== BACKUP_APP_ID) {
+    throw new Error('El archivo no corresponde a un respaldo válido de Control Local.');
+  }
+
+  const source = payload.data || payload.datos;
   if (
-    !payload ||
-    payload.app !== 'control-local' ||
-    !payload.datos ||
-    !Array.isArray(payload.datos.inventarios) ||
-    !Array.isArray(payload.datos.inventarioItems) ||
-    !Array.isArray(payload.datos.comprobantes)
+    !source ||
+    !Array.isArray(source.inventarios) ||
+    !Array.isArray(source.inventarioItems) ||
+    !Array.isArray(source.comprobantes)
   ) {
     throw new Error('El archivo no corresponde a un respaldo válido de Control Local.');
   }
 
-  const inventariosListos = payload.datos.inventarios.map((inv) => {
-    const { respaldoBase64, ...resto } = inv;
+  // Decodificamos Base64 -> Blob ANTES de abrir la transacción IndexedDB
+  const inventariosListos = source.inventarios.map((inv) => {
+    const { respaldoBase64, respaldoBlob: _omit, ...resto } = inv;
     const respaldoBlob = respaldoBase64
-      ? base64ToBlob(respaldoBase64, inv.respaldoTipo || 'application/octet-stream')
+      ? dataUrlToBlob(respaldoBase64, inv.respaldoTipo || 'application/octet-stream')
       : null;
-    return { ...resto, respaldoBlob };
+    return {
+      ...resto,
+      respaldoBlob,
+      respaldoNombre: respaldoBlob ? resto.respaldoNombre || 'respaldo' : '',
+      respaldoTipo: respaldoBlob ? resto.respaldoTipo || respaldoBlob.type : '',
+      respaldoTamano: respaldoBlob ? resto.respaldoTamano || respaldoBlob.size : 0,
+    };
   });
 
-  const comprobantesListos = payload.datos.comprobantes.map((comp) => {
-    const { adjuntoBase64, ...resto } = comp;
+  const comprobantesListos = source.comprobantes.map((comp) => {
+    const { adjuntoBase64, adjuntoBlob: _omit, ...resto } = comp;
     const adjuntoBlob = adjuntoBase64
-      ? base64ToBlob(adjuntoBase64, comp.adjuntoTipo || 'application/octet-stream')
+      ? dataUrlToBlob(adjuntoBase64, comp.adjuntoTipo || 'application/octet-stream')
       : null;
-    return { ...resto, adjuntoBlob };
+    return {
+      ...resto,
+      adjuntoBlob,
+      adjuntoNombre: adjuntoBlob ? resto.adjuntoNombre || 'comprobante' : '',
+      adjuntoTipo: adjuntoBlob ? resto.adjuntoTipo || adjuntoBlob.type : '',
+      adjuntoTamano: adjuntoBlob ? resto.adjuntoTamano || adjuntoBlob.size : 0,
+    };
   });
 
-  const configLista = Array.isArray(payload.datos.config) ? payload.datos.config : [];
+  const arqueosListos = Array.isArray(source.arqueos) ? source.arqueos : [];
+  const configLista = Array.isArray(source.config)
+    ? source.config.filter((entry) => entry && typeof entry.clave === 'string')
+    : [];
 
   await db.transaction(
     'rw',
-    db.inventarios,
-    db.inventarioItems,
-    db.comprobantes,
-    db.config,
+    [db.inventarios, db.inventarioItems, db.comprobantes, db.arqueos, db.config],
     async () => {
       await Promise.all([
         db.inventarios.clear(),
         db.inventarioItems.clear(),
         db.comprobantes.clear(),
-        db.config.clear(),
+        db.arqueos.clear(),
       ]);
+
+      if (configLista.length > 0) {
+        await db.config.clear();
+      }
 
       if (inventariosListos.length > 0) {
         await db.inventarios.bulkPut(inventariosListos);
       }
-      if (payload.datos.inventarioItems.length > 0) {
-        await db.inventarioItems.bulkPut(payload.datos.inventarioItems);
+      if (source.inventarioItems.length > 0) {
+        await db.inventarioItems.bulkPut(source.inventarioItems);
       }
       if (comprobantesListos.length > 0) {
         await db.comprobantes.bulkPut(comprobantesListos);
+      }
+      if (arqueosListos.length > 0) {
+        await db.arqueos.bulkPut(arqueosListos);
       }
       if (configLista.length > 0) {
         await db.config.bulkPut(configLista);
@@ -258,15 +402,13 @@ export async function importarRespaldoJSON(payload) {
 export async function limpiarBaseDeDatos() {
   await db.transaction(
     'rw',
-    db.inventarios,
-    db.inventarioItems,
-    db.comprobantes,
-    db.config,
+    [db.inventarios, db.inventarioItems, db.comprobantes, db.arqueos, db.config],
     async () => {
       await Promise.all([
         db.inventarios.clear(),
         db.inventarioItems.clear(),
         db.comprobantes.clear(),
+        db.arqueos.clear(),
         db.config.clear(),
       ]);
     }

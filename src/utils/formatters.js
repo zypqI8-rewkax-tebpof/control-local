@@ -1,10 +1,12 @@
 import {
   CANAL_SOLICITUD_META,
   CATEGORIAS_COMPROBANTE,
+  ESTADO_ARQUEO_META,
   ESTADO_META,
   MONEDAS,
   TIPOS_COMPROBANTE,
   TIPO_INVENTARIO_META,
+  TURNOS_ARQUEO,
 } from '../db/database';
 
 export const DIAS_SEMANA_CORTO = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -46,14 +48,27 @@ export const MONEDA_META = Object.fromEntries(
   MONEDAS.map((item) => [item.value, item])
 );
 
+export const TURNO_ARQUEO_META = Object.fromEntries(
+  TURNOS_ARQUEO.map((item) => [item.value, item])
+);
+
 const MAX_RESPALDO_BYTES = 5 * 1024 * 1024; // 5 MB
+const IMAGE_EXT_REGEX = /\.(jpe?g|png|webp|gif|heic|heif)$/i;
 
 export function parseFechaISO(fechaIso) {
   if (!fechaIso || typeof fechaIso !== 'string') return null;
-  const parts = fechaIso.split('-').map(Number);
-  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return null;
-  const [y, m, d] = parts;
-  return new Date(y, m - 1, d);
+  const clean = fechaIso.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+  const [y, m, d] = clean.split('-').map(Number);
+  const dateObj = new Date(y, m - 1, d);
+  if (
+    dateObj.getFullYear() !== y ||
+    dateObj.getMonth() !== m - 1 ||
+    dateObj.getDate() !== d
+  ) {
+    return null;
+  }
+  return dateObj;
 }
 
 export function toFechaISO(dateObj) {
@@ -80,8 +95,9 @@ export function formatearPeriodoMes(yyyyMm) {
 }
 
 export function formatearFechaCorta(fechaIso) {
-  if (!fechaIso) return '—';
-  const parts = fechaIso.split('-');
+  if (!fechaIso || typeof fechaIso !== 'string') return '—';
+  const clean = fechaIso.trim().slice(0, 10);
+  const parts = clean.split('-');
   if (parts.length !== 3) return fechaIso;
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
@@ -127,28 +143,76 @@ export function formatearBytes(bytes) {
 
 export function formatearNumero(value) {
   const num = Number(value);
-  if (Number.isNaN(num)) return '0';
+  if (!Number.isFinite(num)) return '0';
+  const clean = Object.is(num, -0) ? 0 : num;
   return new Intl.NumberFormat('es-PY', {
     maximumFractionDigits: 3,
-  }).format(num);
+  }).format(clean);
 }
 
 export function formatearMonto(value, moneda = 'PYG') {
-  const meta = MONEDA_META[moneda] || MONEDA_META.PYG;
+  const upper = String(moneda || 'PYG').toUpperCase();
+  const meta = MONEDA_META[upper] || MONEDA_META.PYG;
+  const factor = 10 ** meta.decimals;
   const num = Number(value);
   const safeNum = Number.isFinite(num) ? num : 0;
+  const absRounded = Math.round((Math.abs(safeNum) + Number.EPSILON) * factor) / factor;
+
   const formatted = new Intl.NumberFormat('es-PY', {
     minimumFractionDigits: meta.decimals,
     maximumFractionDigits: meta.decimals,
-  }).format(Math.abs(safeNum));
-  const prefix = safeNum < 0 ? '-' : '';
+  }).format(absRounded);
+
+  const prefix = safeNum < 0 && absRounded > 0 ? '-' : '';
   return `${prefix}${meta.symbol} ${formatted}`;
 }
 
+export function clasificarDiferenciaArqueo(diferencia, moneda = 'PYG') {
+  if (diferencia === null || diferencia === undefined || diferencia === '') {
+    return {
+      tipo: 'sin_datos',
+      label: 'Sin recuento',
+      badgeClass: 'cl-arq-diff--muted',
+    };
+  }
+  const num = Number(diferencia);
+  if (!Number.isFinite(num)) {
+    return {
+      tipo: 'sin_datos',
+      label: 'Sin recuento',
+      badgeClass: 'cl-arq-diff--muted',
+    };
+  }
+  const upper = String(moneda || 'PYG').toUpperCase();
+  const decimals = (MONEDA_META[upper] || MONEDA_META.PYG).decimals;
+  const epsilon = decimals === 0 ? 0.5 : 0.005;
+
+  if (Math.abs(num) < epsilon) {
+    return {
+      tipo: 'cuadrado',
+      label: 'Cuadrado',
+      badgeClass: 'cl-arq-diff--ok',
+    };
+  }
+  if (num < 0) {
+    return {
+      tipo: 'faltante',
+      label: `Faltante (${formatearMonto(Math.abs(num), upper)})`,
+      badgeClass: 'cl-arq-diff--short',
+    };
+  }
+  return {
+    tipo: 'sobrante',
+    label: `Sobrante (+${formatearMonto(num, upper)})`,
+    badgeClass: 'cl-arq-diff--over',
+  };
+}
+
 export function calcularIVA(gravado10, gravado5, moneda = 'PYG') {
-  const meta = MONEDA_META[moneda] || MONEDA_META.PYG;
+  const upper = String(moneda || 'PYG').toUpperCase();
+  const meta = MONEDA_META[upper] || MONEDA_META.PYG;
   const factor = 10 ** meta.decimals;
-  const round = (n) => Math.round(n * factor) / factor;
+  const round = (n) => Math.round((n + Number.EPSILON) * factor) / factor;
 
   const g10 = Math.max(0, Number(gravado10) || 0);
   const g5 = Math.max(0, Number(gravado5) || 0);
@@ -165,10 +229,11 @@ export function calcularIVA(gravado10, gravado5, moneda = 'PYG') {
 
 export function validarArchivoRespaldo(file) {
   if (!file) return { ok: false, error: 'No se seleccionó ningún archivo.' };
-  const esImagen = file.type.startsWith('image/');
-  const esPdf =
-    file.type === 'application/pdf' ||
-    file.name.toLowerCase().endsWith('.pdf');
+  const name = (file.name || '').toLowerCase();
+  const type = (file.type || '').toLowerCase();
+
+  const esImagen = type.startsWith('image/') || IMAGE_EXT_REGEX.test(name);
+  const esPdf = type === 'application/pdf' || name.endsWith('.pdf');
 
   if (!esImagen && !esPdf) {
     return {
@@ -196,14 +261,17 @@ export function descargarBlob(blob, nombreArchivo = 'archivo') {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 export function normalizarTelefonoParaguay(raw) {
   if (!raw || typeof raw !== 'string') return null;
   if (raw.includes('@')) return null;
 
-  const digits = raw.replace(/\D/g, '');
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
   if (digits.length < 8) return null;
 
   if (digits.startsWith('595')) return digits;
@@ -252,14 +320,31 @@ export function generarResumenWhatsApp(inv) {
 export function generarResumenComprobanteWhatsApp(comp, inventarioVinculado = null) {
   const tipo = TIPO_COMPROBANTE_META[comp.tipo]?.label || 'Comprobante';
   const categoria = CATEGORIA_COMPROBANTE_META[comp.categoria]?.label || 'Otros';
+  const moneda = String(comp.moneda || 'PYG').toUpperCase();
   const signo = comp.tipo === 'nota_credito' ? -1 : 1;
-  const monto = Number(comp.montoTotal || 0) * signo;
+  const monto = Math.abs(Number(comp.montoTotal) || 0) * signo;
+
+  const hasDesglose =
+    Boolean(comp.tieneDesglose) ||
+    Math.abs(Number(comp.exenta) || 0) > 0 ||
+    Math.abs(Number(comp.gravado5) || 0) > 0 ||
+    Math.abs(Number(comp.gravado10) || 0) > 0 ||
+    Math.abs(Number(comp.ivaTotal) || 0) > 0;
+
+  const ivaBase =
+    Math.abs(Number(comp.gravado5) || 0) > 0 || Math.abs(Number(comp.gravado10) || 0) > 0
+      ? calcularIVA(
+          Math.abs(Number(comp.gravado10) || 0),
+          Math.abs(Number(comp.gravado5) || 0),
+          moneda
+        ).ivaTotal
+      : Math.abs(Number(comp.ivaTotal) || 0);
 
   const lineas = [
     `*${tipo} Registrado*`,
     `• *Proveedor:* ${comp.proveedor || '—'}${comp.ruc ? ` (RUC: ${comp.ruc})` : ''}`,
     `• *Fecha:* ${formatearFechaCorta(comp.fecha)}`,
-    `• *Monto total:* ${formatearMonto(monto, comp.moneda || 'PYG')}`,
+    `• *Monto total:* ${formatearMonto(monto, moneda)}`,
     `• *Categoría:* ${categoria}`,
   ];
 
@@ -272,10 +357,8 @@ export function generarResumenComprobanteWhatsApp(comp, inventarioVinculado = nu
   if (comp.condicion) {
     lineas.push(`• *Condición:* ${comp.condicion === 'credito' ? 'Crédito' : 'Contado'}`);
   }
-  if (comp.tieneDesglose) {
-    lineas.push(
-      `• *IVA incluido:* ${formatearMonto((Number(comp.ivaTotal) || 0) * signo, comp.moneda || 'PYG')}`
-    );
+  if (hasDesglose) {
+    lineas.push(`• *IVA incluido:* ${formatearMonto(ivaBase * signo, moneda)}`);
   }
   if (inventarioVinculado) {
     lineas.push(
@@ -286,6 +369,61 @@ export function generarResumenComprobanteWhatsApp(comp, inventarioVinculado = nu
   }
   if (comp.observaciones) {
     lineas.push(`• *Notas:* ${comp.observaciones}`);
+  }
+
+  return lineas.join('\n');
+}
+
+function parseOptionalNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function generarResumenArqueoWhatsApp(arq) {
+  const estado = ESTADO_ARQUEO_META[arq.estado]?.label || 'Pendiente';
+  const turno = TURNO_ARQUEO_META[arq.turno]?.label || arq.turno || 'Cierre';
+  const moneda = String(arq.moneda || 'PYG').toUpperCase();
+
+  const saldoSistema = parseOptionalNumber(arq.saldoSistema);
+  const efectivo = parseOptionalNumber(arq.efectivoContado);
+  const otros = parseOptionalNumber(arq.otrosValores);
+  const recuentoGuardado = parseOptionalNumber(arq.totalRecuento);
+  const totalRecuento =
+    efectivo !== null || otros !== null
+      ? (efectivo ?? 0) + (otros ?? 0)
+      : recuentoGuardado;
+
+  const diferenciaGuardada = parseOptionalNumber(arq.diferencia);
+  const diferencia =
+    saldoSistema !== null && totalRecuento !== null
+      ? totalRecuento - saldoSistema
+      : diferenciaGuardada;
+
+  const diffInfo = clasificarDiferenciaArqueo(diferencia, moneda);
+
+  const lineas = [
+    '*Arqueo de Caja*',
+    `• *Caja / Sucursal:* ${arq.caja || '—'}`,
+    `• *Fecha:* ${formatearFechaCorta(arq.fecha)}${arq.hora ? ` — ${arq.hora} hs` : ''}`,
+    `• *Turno:* ${turno}`,
+    `• *Estado:* ${estado}`,
+  ];
+
+  if (arq.responsable) {
+    lineas.push(`• *Responsable:* ${arq.responsable}`);
+  }
+  if (saldoSistema !== null) {
+    lineas.push(`• *Saldo sistema:* ${formatearMonto(saldoSistema, moneda)}`);
+  }
+  if (totalRecuento !== null) {
+    lineas.push(`• *Total recuento:* ${formatearMonto(totalRecuento, moneda)}`);
+  }
+  if (diffInfo.tipo !== 'sin_datos') {
+    lineas.push(`• *Resultado:* ${diffInfo.label}`);
+  }
+  if (arq.observaciones) {
+    lineas.push(`• *Observaciones:* ${arq.observaciones}`);
   }
 
   return lineas.join('\n');
@@ -305,25 +443,31 @@ function escapeICS(texto) {
     .replace(/,/g, '\\,');
 }
 
-function formatDateStampICS(dateObj, includeTime = false) {
+function slugifyFileName(texto, fallback = 'item') {
+  const slug = String(texto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 28);
+  return slug || fallback;
+}
+
+function formatDateStampLocalDate(dateObj) {
   const y = dateObj.getFullYear();
   const m = String(dateObj.getMonth() + 1).padStart(2, '0');
   const d = String(dateObj.getDate()).padStart(2, '0');
-  if (!includeTime) return `${y}${m}${d}`;
-  const hh = String(dateObj.getHours()).padStart(2, '0');
-  const mm = String(dateObj.getMinutes()).padStart(2, '0');
-  return `${y}${m}${d}T${hh}${mm}00`;
+  return `${y}${m}${d}`;
 }
 
-export function descargarArchivoICS(inv) {
-  const baseDate = parseFechaISO(inv.fecha);
-  if (!baseDate) return false;
+function formatDateStampUTC(dateObj) {
+  return `${dateObj.toISOString().replace(/[-:]/g, '').split('.')[0]}Z`;
+}
 
-  let dtStartLine = '';
-  let dtEndLine = '';
-
-  if (inv.hora && /^\d{2}:\d{2}$/.test(inv.hora)) {
-    const [hh, mm] = inv.hora.split(':').map(Number);
+function buildICSDateLines(baseDate, hora, durationMinutes) {
+  if (hora && /^\d{2}:\d{2}$/.test(hora)) {
+    const [hh, mm] = hora.split(':').map(Number);
     const start = new Date(
       baseDate.getFullYear(),
       baseDate.getMonth(),
@@ -331,22 +475,33 @@ export function descargarArchivoICS(inv) {
       hh,
       mm
     );
-    const end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
-    dtStartLine = `DTSTART:${formatDateStampICS(start, true)}`;
-    dtEndLine = `DTEND:${formatDateStampICS(end, true)}`;
-  } else {
-    const nextDay = new Date(
-      baseDate.getFullYear(),
-      baseDate.getMonth(),
-      baseDate.getDate() + 1
-    );
-    dtStartLine = `DTSTART;VALUE=DATE:${formatDateStampICS(baseDate, false)}`;
-    dtEndLine = `DTEND;VALUE=DATE:${formatDateStampICS(nextDay, false)}`;
+    const end = new Date(start.getTime() + durationMinutes * 60 * 1000);
+    return [
+      `DTSTART:${formatDateStampUTC(start)}`,
+      `DTEND:${formatDateStampUTC(end)}`,
+    ];
   }
 
-  const now = new Date();
-  const dtStamp = `${now.toISOString().replace(/[-:]/g, '').split('.')[0]}Z`;
+  const nextDay = new Date(
+    baseDate.getFullYear(),
+    baseDate.getMonth(),
+    baseDate.getDate() + 1
+  );
+  return [
+    `DTSTART;VALUE=DATE:${formatDateStampLocalDate(baseDate)}`,
+    `DTEND;VALUE=DATE:${formatDateStampLocalDate(nextDay)}`,
+  ];
+}
+
+export function descargarArchivoICS(inv) {
+  const baseDate = parseFechaISO(inv.fecha);
+  if (!baseDate) return false;
+
+  const [dtStartLine, dtEndLine] = buildICSDateLines(baseDate, inv.hora, 120);
+  const dtStamp = formatDateStampUTC(new Date());
   const estadoLabel = ESTADO_META[inv.estado]?.label || 'Pendiente';
+  const icsStatus = inv.estado === 'cancelado' ? 'CANCELLED' : 'CONFIRMED';
+
   const descripcion = [
     `Estado: ${estadoLabel}`,
     inv.solicitadoPor ? `Solicitado por: ${inv.solicitadoPor}` : '',
@@ -365,6 +520,7 @@ export function descargarArchivoICS(inv) {
     'BEGIN:VEVENT',
     `UID:cl-inv-${inv.id || Date.now()}@control-local`,
     `DTSTAMP:${dtStamp}`,
+    `STATUS:${icsStatus}`,
     dtStartLine,
     dtEndLine,
     `SUMMARY:${escapeICS(inv.titulo || 'Visita de Inventario')}`,
@@ -377,12 +533,56 @@ export function descargarArchivoICS(inv) {
   const blob = new Blob([lineas.join('\r\n')], {
     type: 'text/calendar;charset=utf-8',
   });
-  const slugLugar = (inv.lugar || 'visita')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 28);
+  const fechaIso = toFechaISO(baseDate);
+  const slugLugar = slugifyFileName(inv.lugar, 'visita');
 
-  descargarBlob(blob, `inventario-${inv.fecha}-${slugLugar || 'visita'}.ics`);
+  descargarBlob(blob, `inventario-${fechaIso}-${slugLugar}.ics`);
+  return true;
+}
+
+export function descargarArchivoArqueoICS(arq) {
+  const baseDate = parseFechaISO(arq.fecha);
+  if (!baseDate) return false;
+
+  const [dtStartLine, dtEndLine] = buildICSDateLines(baseDate, arq.hora, 60);
+  const dtStamp = formatDateStampUTC(new Date());
+  const estadoLabel = ESTADO_ARQUEO_META[arq.estado]?.label || 'Pendiente';
+  const turnoLabel = TURNO_ARQUEO_META[arq.turno]?.label || arq.turno || 'Cierre';
+  const icsStatus = arq.estado === 'cancelado' ? 'CANCELLED' : 'CONFIRMED';
+
+  const descripcion = [
+    `Estado: ${estadoLabel}`,
+    `Turno: ${turnoLabel}`,
+    arq.responsable ? `Responsable: ${arq.responsable}` : '',
+    arq.observaciones ? `Notas: ${arq.observaciones}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const lineas = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Control Local//Arqueos//ES',
+    'CALSCALE:GREGORIAN',
+    'BEGIN:VEVENT',
+    `UID:cl-arq-${arq.id || Date.now()}@control-local`,
+    `DTSTAMP:${dtStamp}`,
+    `STATUS:${icsStatus}`,
+    dtStartLine,
+    dtEndLine,
+    `SUMMARY:${escapeICS(`Arqueo de Caja — ${arq.caja || 'Caja'}`)}`,
+    `LOCATION:${escapeICS(arq.caja || '')}`,
+    `DESCRIPTION:${escapeICS(descripcion)}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ];
+
+  const blob = new Blob([lineas.join('\r\n')], {
+    type: 'text/calendar;charset=utf-8',
+  });
+  const fechaIso = toFechaISO(baseDate);
+  const slugCaja = slugifyFileName(arq.caja, 'caja');
+
+  descargarBlob(blob, `arqueo-${fechaIso}-${slugCaja}.ics`);
   return true;
 }

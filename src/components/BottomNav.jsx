@@ -1,22 +1,44 @@
 const LOGO_URL = `${import.meta.env.BASE_URL}cl.svg`;
 
 const NAV_ITEMS = [
-  { id: 'inicio', label: 'Inicio', icon: 'bi-grid-1x2', activeIcon: 'bi-grid-1x2-fill' },
+  {
+    id: 'inicio',
+    label: 'Inicio',
+    mobileLabel: 'Inicio',
+    icon: 'bi-grid-1x2',
+    activeIcon: 'bi-grid-1x2-fill',
+  },
   {
     id: 'inventarios',
     label: 'Inventarios',
+    mobileLabel: 'Invent.',
     icon: 'bi-clipboard-check',
     activeIcon: 'bi-clipboard-check-fill',
     badgeKey: 'pendientes',
   },
   {
+    id: 'arqueos',
+    label: 'Arqueos',
+    mobileLabel: 'Arqueos',
+    icon: 'bi-cash-coin',
+    activeIcon: 'bi-cash-stack',
+    badgeKey: 'arqueosPendientes',
+  },
+  {
     id: 'comprobantes',
     label: 'Comprobantes',
+    mobileLabel: 'Compr.',
     icon: 'bi-receipt',
     activeIcon: 'bi-receipt-cutoff',
     badgeKey: 'totalComprobantes',
   },
-  { id: 'ajustes', label: 'Ajustes', icon: 'bi-gear', activeIcon: 'bi-gear-fill' },
+  {
+    id: 'ajustes',
+    label: 'Ajustes',
+    mobileLabel: 'Ajustes',
+    icon: 'bi-gear',
+    activeIcon: 'bi-gear-fill',
+  },
 ];
 
 function BottomNav({ activeView, onNavigate, counts }) {
@@ -40,7 +62,7 @@ function BottomNav({ activeView, onNavigate, counts }) {
         <div className="min-w-0 text-start">
           <div className="cl-sidebar-brand-title">Control Local</div>
           <div className="cl-sidebar-brand-sub text-truncate">
-            Inventarios y Comprobantes
+            Inventarios, Cajas y Comprobantes
           </div>
         </div>
       </button>
@@ -69,7 +91,10 @@ function BottomNav({ activeView, onNavigate, counts }) {
                   </span>
                 ) : null}
               </span>
-              <span className="cl-nav-label">{item.label}</span>
+              <span className="cl-nav-label">
+                <span className="d-lg-none">{item.mobileLabel}</span>
+                <span className="d-none d-lg-inline">{item.label}</span>
+              </span>
             </button>
           );
         })}

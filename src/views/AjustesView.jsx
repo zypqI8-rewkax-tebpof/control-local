@@ -16,6 +16,8 @@ import {
   vaciarBaseLocal,
 } from '../utils/backup';
 import {
+  exportarArqueosExcel,
+  exportarArqueosPDF,
   exportarComprobantesExcel,
   exportarComprobantesPDF,
   exportarInventariosExcel,
@@ -71,6 +73,7 @@ function AjustesView({ showToast, requestConfirm }) {
 
   const inventarios = useLiveQuery(() => db.inventarios.toArray(), [], []);
   const items = useLiveQuery(() => db.inventarioItems.toArray(), [], []);
+  const arqueos = useLiveQuery(() => db.arqueos.toArray(), [], []);
   const comprobantes = useLiveQuery(() => db.comprobantes.toArray(), [], []);
 
   const refreshStorageInfo = useCallback(async () => {
@@ -80,7 +83,13 @@ function AjustesView({ showToast, requestConfirm }) {
 
   useEffect(() => {
     refreshStorageInfo();
-  }, [inventarios.length, items.length, comprobantes.length, refreshStorageInfo]);
+  }, [
+    inventarios.length,
+    items.length,
+    arqueos.length,
+    comprobantes.length,
+    refreshStorageInfo,
+  ]);
 
   const rangoActivo = useMemo(() => {
     if (rangoModo === 'actual') return getMonthBounds(mesActualISO);
@@ -95,6 +104,7 @@ function AjustesView({ showToast, requestConfirm }) {
     const fil = filtrarDatosPorRango({
       inventarios,
       items,
+      arqueos,
       comprobantes,
       desde: rangoActivo.desde,
       hasta: rangoActivo.hasta,
@@ -102,31 +112,38 @@ function AjustesView({ showToast, requestConfirm }) {
     return {
       visitas: fil.inventarios.length,
       items: fil.items.length,
+      arqueos: fil.arqueos?.length ?? 0,
       comprobantes: fil.comprobantes.length,
     };
-  }, [inventarios, items, comprobantes, rangoActivo]);
+  }, [inventarios, items, arqueos, comprobantes, rangoActivo]);
 
   const adjuntosBytes = useMemo(() => {
     let total = 0;
     inventarios.forEach((inv) => {
       if (inv.respaldoBlob instanceof Blob) total += inv.respaldoBlob.size || 0;
     });
+    arqueos.forEach((arq) => {
+      if (arq.respaldoBlob instanceof Blob) total += arq.respaldoBlob.size || 0;
+    });
     comprobantes.forEach((comp) => {
       if (comp.adjuntoBlob instanceof Blob) total += comp.adjuntoBlob.size || 0;
     });
     return total;
-  }, [inventarios, comprobantes]);
+  }, [inventarios, arqueos, comprobantes]);
 
   const adjuntosCount = useMemo(() => {
     let count = 0;
     inventarios.forEach((inv) => {
       if (inv.respaldoBlob instanceof Blob) count += 1;
     });
+    arqueos.forEach((arq) => {
+      if (arq.respaldoBlob instanceof Blob) count += 1;
+    });
     comprobantes.forEach((comp) => {
       if (comp.adjuntoBlob instanceof Blob) count += 1;
     });
     return count;
-  }, [inventarios, comprobantes]);
+  }, [inventarios, arqueos, comprobantes]);
 
   const porcentajeUso =
     storageInfo?.cuota?.quota > 0
@@ -138,7 +155,10 @@ function AjustesView({ showToast, requestConfirm }) {
     try {
       const res = await solicitarAlmacenamientoPersistente();
       if (!res.supported) {
-        showToast('Este navegador no soporta la API de almacenamiento persistente.', 'warning');
+        showToast(
+          'Este navegador no soporta la API de almacenamiento persistente.',
+          'warning'
+        );
       } else if (res.granted) {
         showToast('Almacenamiento persistente activado en este dispositivo.', 'success');
       } else {
@@ -162,7 +182,10 @@ function AjustesView({ showToast, requestConfirm }) {
         'success'
       );
     } catch {
-      showToast('No se pudo generar el archivo. Revisá la consola para más detalle.', 'danger');
+      showToast(
+        'No se pudo generar el archivo. Revisá la consola para más detalle.',
+        'danger'
+      );
     } finally {
       setBusyAction('');
     }
@@ -203,7 +226,7 @@ function AjustesView({ showToast, requestConfirm }) {
       setImportState(null);
       await refreshStorageInfo();
       showToast(
-        `Restaurado: ${stats.inventarios} visitas, ${stats.inventarioItems} ítems y ${stats.comprobantes} comprobantes.`,
+        `Restaurado: ${stats.inventarios} visitas, ${stats.inventarioItems} ítems, ${stats.arqueos ?? 0} arqueos y ${stats.comprobantes} comprobantes.`,
         'success',
         4500
       );
@@ -217,10 +240,12 @@ function AjustesView({ showToast, requestConfirm }) {
   const handleConfirmRestore = (modo) => {
     if (!importState) return;
     const { preview } = importState;
+    const arqueosPrev = preview.arqueos ?? 0;
+
     if (modo === 'reemplazar') {
       requestConfirm({
         title: 'Reemplazar toda la base local',
-        message: `Se borrarán todos tus datos actuales y se reemplazarán por el respaldo (${preview.inventarios} visitas, ${preview.inventarioItems} ítems, ${preview.comprobantes} comprobantes). ¿Querés continuar?`,
+        message: `Se borrarán todos tus datos actuales y se reemplazarán por el respaldo (${preview.inventarios} visitas, ${preview.inventarioItems} ítems, ${arqueosPrev} arqueos, ${preview.comprobantes} comprobantes). ¿Querés continuar?`,
         confirmLabel: 'Reemplazar todo',
         variant: 'danger',
         onConfirm: () => executeRestore('reemplazar'),
@@ -228,7 +253,7 @@ function AjustesView({ showToast, requestConfirm }) {
     } else {
       requestConfirm({
         title: 'Combinar respaldo con tus datos',
-        message: `Se agregarán ${preview.inventarios} visitas, ${preview.inventarioItems} ítems y ${preview.comprobantes} comprobantes sin borrar los registros actuales.`,
+        message: `Se agregarán ${preview.inventarios} visitas, ${preview.inventarioItems} ítems, ${arqueosPrev} arqueos y ${preview.comprobantes} comprobantes sin borrar los registros actuales.`,
         confirmLabel: 'Combinar',
         variant: 'primary',
         onConfirm: () => executeRestore('combinar'),
@@ -240,7 +265,7 @@ function AjustesView({ showToast, requestConfirm }) {
     requestConfirm({
       title: 'Vaciar base de datos local',
       message:
-        'Esta acción eliminará permanentemente todas las visitas agendadas, ítems de conteo, comprobantes y archivos adjuntos de este navegador. Recomendamos descargar primero un respaldo JSON.',
+        'Esta acción eliminará permanentemente todas las visitas agendadas, ítems de conteo, coordinaciones de arqueo, comprobantes y archivos adjuntos de este navegador. Recomendamos descargar primero un respaldo JSON.',
       confirmLabel: 'Vaciar todo',
       variant: 'danger',
       onConfirm: async () => {
@@ -300,6 +325,10 @@ function AjustesView({ showToast, requestConfirm }) {
             <span className="cl-settings-stat-val tabular-nums">{items.length}</span>
           </div>
           <div className="cl-settings-stat">
+            <span className="cl-micro-text">Arqueos</span>
+            <span className="cl-settings-stat-val tabular-nums">{arqueos.length}</span>
+          </div>
+          <div className="cl-settings-stat">
             <span className="cl-micro-text">Comprobantes</span>
             <span className="cl-settings-stat-val tabular-nums">{comprobantes.length}</span>
           </div>
@@ -341,7 +370,7 @@ function AjustesView({ showToast, requestConfirm }) {
         <div>
           <h2 className="fs-6 fw-semibold mb-0">Exportar reportes (Excel y PDF)</h2>
           <p className="text-muted-cl small mb-0">
-            Elegí el período y descargá reportes formateados con fórmulas e indicadores.
+            Elegí el período y descargá reportes formateados con el detalle de cada módulo.
           </p>
         </div>
 
@@ -409,6 +438,7 @@ function AjustesView({ showToast, requestConfirm }) {
           <div className="cl-micro-text tabular-nums pt-1">
             Incluye: <strong>{conteosFiltrados.visitas}</strong> visitas ·{' '}
             <strong>{conteosFiltrados.items}</strong> ítems ·{' '}
+            <strong>{conteosFiltrados.arqueos}</strong> arqueos ·{' '}
             <strong>{conteosFiltrados.comprobantes}</strong> comprobantes
             {rangoActivo.desde || rangoActivo.hasta
               ? ` (${rangoActivo.desde ? formatearFechaCorta(rangoActivo.desde) : '...'} al ${
@@ -446,7 +476,8 @@ function AjustesView({ showToast, requestConfirm }) {
                         desde: rangoActivo.desde,
                         hasta: rangoActivo.hasta,
                       }),
-                    (res) => `Excel descargado (${res.visitas} visitas, ${res.items} ítems).`
+                    (res) =>
+                      `Excel descargado (${res.visitas} visitas, ${res.items} ítems).`
                   )
                 }
               >
@@ -473,6 +504,62 @@ function AjustesView({ showToast, requestConfirm }) {
               >
                 <i className="bi bi-file-earmark-pdf me-1" />
                 {busyAction === 'inv-pdf' ? 'Generando...' : 'PDF'}
+              </button>
+            </div>
+          </div>
+
+          <div className="cl-export-tile">
+            <div className="cl-export-tile-head">
+              <div>
+                <div className="fw-semibold small">Coordinación de arqueos</div>
+                <div className="cl-micro-text">
+                  Agenda de fechas, clientes, sucursales, auditores asignados y confirmaciones.
+                </div>
+              </div>
+              <span className="cl-export-icon">
+                <i className="bi bi-people" />
+              </span>
+            </div>
+            <div className="d-flex gap-2 mt-auto">
+              <button
+                type="button"
+                className="btn cl-btn-accent btn-sm flex-grow-1"
+                disabled={isBusy}
+                onClick={() =>
+                  runExport(
+                    'arq-xlsx',
+                    () =>
+                      exportarArqueosExcel({
+                        arqueos,
+                        desde: rangoActivo.desde,
+                        hasta: rangoActivo.hasta,
+                      }),
+                    (res) => `Excel descargado (${res.arqueos} arqueos).`
+                  )
+                }
+              >
+                <i className="bi bi-file-earmark-excel me-1" />
+                {busyAction === 'arq-xlsx' ? 'Generando...' : 'Excel'}
+              </button>
+              <button
+                type="button"
+                className="btn cl-btn-ghost btn-sm flex-grow-1"
+                disabled={isBusy}
+                onClick={() =>
+                  runExport(
+                    'arq-pdf',
+                    () =>
+                      exportarArqueosPDF({
+                        arqueos,
+                        desde: rangoActivo.desde,
+                        hasta: rangoActivo.hasta,
+                      }),
+                    (res) => `PDF descargado (${res.arqueos} arqueos).`
+                  )
+                }
+              >
+                <i className="bi bi-file-earmark-pdf me-1" />
+                {busyAction === 'arq-pdf' ? 'Generando...' : 'PDF'}
               </button>
             </div>
           </div>
@@ -540,7 +627,7 @@ function AjustesView({ showToast, requestConfirm }) {
               <div>
                 <div className="fw-semibold small">Reporte consolidado</div>
                 <div className="cl-micro-text">
-                  Un solo libro Excel con resumen, visitas, ítems y comprobantes.
+                  Un solo libro Excel con resumen, visitas, ítems, arqueos y comprobantes.
                 </div>
               </div>
               <span className="cl-export-icon">
@@ -559,11 +646,13 @@ function AjustesView({ showToast, requestConfirm }) {
                       exportarReporteCompletoExcel({
                         inventarios,
                         items,
+                        arqueos,
                         comprobantes,
                         desde: rangoActivo.desde,
                         hasta: rangoActivo.hasta,
                       }),
-                    'Libro Excel consolidado descargado.'
+                    (res) =>
+                      `Excel consolidado descargado (${res.visitas} visitas, ${res.arqueos ?? 0} arqueos, ${res.comprobantes} compr.).`
                   )
                 }
               >
@@ -659,6 +748,9 @@ function AjustesView({ showToast, requestConfirm }) {
                 {importState.preview.inventarioItems} ítems
               </span>
               <span className="cl-meta-pill tabular-nums">
+                {importState.preview.arqueos ?? 0} arqueos
+              </span>
+              <span className="cl-meta-pill tabular-nums">
                 {importState.preview.comprobantes} comprobantes
               </span>
               <span className="cl-meta-pill tabular-nums">
@@ -747,7 +839,7 @@ function AjustesView({ showToast, requestConfirm }) {
         <div>
           <h2 className="fs-6 fw-semibold text-danger mb-0">Zona de peligro</h2>
           <p className="text-muted-cl small mb-0">
-            Borra todas las visitas, ítems, comprobantes y adjuntos guardados en este dispositivo.
+            Borra todas las visitas, ítems, coordinaciones de arqueo, comprobantes y adjuntos guardados en este dispositivo.
           </p>
         </div>
         <button

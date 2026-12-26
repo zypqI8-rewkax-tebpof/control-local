@@ -1,0 +1,169 @@
+.cl-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: calc(env(safe-area-inset-top) + 24px) 24px
+    calc(env(safe-area-inset-bottom) + 24px);
+  background: radial-gradient(
+      circle at 50% 42%,
+      rgba(132, 204, 22, 0.12),
+      transparent 52%
+    ),
+    #101113;
+  overflow: hidden;
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 0.34s ease, transform 0.34s ease, visibility 0.34s ease;
+}
+
+.cl-splash--leaving {
+  opacity: 0;
+  transform: scale(1.035);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.cl-splash__glow {
+  position: absolute;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  background: rgba(132, 204, 22, 0.18);
+  filter: blur(56px);
+  animation: cl-splash-pulse 1.6s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+.cl-splash__content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.cl-splash__logo-wrap {
+  margin-bottom: 18px;
+  animation: cl-splash-logo-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cl-splash__logo {
+  display: block;
+  width: 88px;
+  height: 88px;
+  border-radius: 22%;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.cl-splash__title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f4f6f8;
+  animation: cl-splash-text-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
+}
+
+.cl-splash__dot {
+  color: #84cc16;
+}
+
+.cl-splash__subtitle {
+  margin: 4px 0 0;
+  font-size: 0.875rem;
+  color: #8b949e;
+  animation: cl-splash-text-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
+}
+
+.cl-splash__progress {
+  margin-top: 26px;
+  width: 148px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+  animation: cl-splash-text-in 0.4s ease 0.24s both;
+}
+
+.cl-splash__progress-bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #65a30d, #a3e635);
+  transform-origin: left center;
+  animation-name: cl-splash-progress;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: forwards;
+}
+
+.cl-splash__footer {
+  position: absolute;
+  bottom: calc(env(safe-area-inset-bottom) + 22px);
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #6e7681;
+  animation: cl-splash-text-in 0.5s ease 0.3s both;
+}
+
+@keyframes cl-splash-logo-in {
+  from {
+    opacity: 0;
+    transform: scale(0.84) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes cl-splash-text-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cl-splash-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes cl-splash-pulse {
+  from {
+    opacity: 0.65;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cl-splash,
+  .cl-splash__glow,
+  .cl-splash__logo-wrap,
+  .cl-splash__title,
+  .cl-splash__subtitle,
+  .cl-splash__progress,
+  .cl-splash__progress-bar,
+  .cl-splash__footer {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.1s !important;
+  }
+}

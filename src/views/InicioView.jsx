@@ -25,6 +25,13 @@ const MONTHS_SHORT = [
   'Dic',
 ];
 
+const TURNO_LABELS = {
+  apertura: 'Apertura',
+  intermedio: 'Intermedio',
+  cierre: 'Cierre',
+  sorpresa: 'Sorpresa',
+};
+
 function parseLocalDate(iso) {
   if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
   const [y, m, d] = iso.split('-').map(Number);
@@ -95,9 +102,9 @@ function formatCompactAmount(value) {
   return String(Math.round(abs));
 }
 
-function getRelativeBadge(fechaISO, hoyISO) {
+function getRelativeBadge(fechaISO, hoyISO, overdueLabel = 'Atrasada') {
   if (!fechaISO || !hoyISO) return null;
-  if (fechaISO < hoyISO) return { label: 'Atrasada', cls: 'overdue' };
+  if (fechaISO < hoyISO) return { label: overdueLabel, cls: 'overdue' };
   if (fechaISO === hoyISO) return { label: 'Hoy', cls: 'today' };
 
   const d1 = parseLocalDate(hoyISO);
@@ -110,29 +117,56 @@ function getRelativeBadge(fechaISO, hoyISO) {
   return null;
 }
 
-function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
+function formatTurnoLabel(turno) {
+  if (!turno) return '';
+  const key = String(turno).trim().toLowerCase();
+  return TURNO_LABELS[key] || turno;
+}
+
+function getArqueoEquipo(arq) {
+  const parts = [];
+  if (arq.responsable?.trim()) parts.push(arq.responsable.trim());
+  if (arq.equipo?.trim()) parts.push(arq.equipo.trim());
+  return parts.join(', ');
+}
+
+function isArqueoSinAsignar(arq) {
+  return !arq.responsable?.trim() && !arq.equipo?.trim();
+}
+
+function InicioView({ onNavigate, onOpenInventario, onOpenArqueo, onOpenDate }) {
   const [agendaMode, setAgendaMode] = useState('proximas'); // 'proximas' | 'todas'
+  const [arqueoMode, setArqueoMode] = useState('proximos'); // 'proximos' | 'todos'
   const [chartMode, setChartMode] = useState('gasto'); // 'gasto' | 'visitas'
 
   const snapshot = useLiveQuery(
     async () => {
-      const [inventarios, comprobantes, totalItems] = await Promise.all([
+      const [inventarios, comprobantes, arqueos, totalItems] = await Promise.all([
         db.inventarios.toArray(),
         db.comprobantes.toArray(),
+        db.arqueos.toArray(),
         db.inventarioItems.count(),
       ]);
-      return { inventarios, comprobantes, totalItems };
+      return { inventarios, comprobantes, arqueos, totalItems };
     },
     [],
-    { inventarios: [], comprobantes: [], totalItems: 0 }
+    { inventarios: [], comprobantes: [], arqueos: [], totalItems: 0 }
   );
 
   const hoyISO = obtenerFechaHoyISO();
   const mesActualISO = obtenerMesActualISO();
   const mesAnteriorISO = useMemo(() => shiftMonthISO(mesActualISO, -1), [mesActualISO]);
 
+  const handleOpenArqueo = (arq) => {
+    if (typeof onOpenArqueo === 'function') {
+      onOpenArqueo(arq);
+    } else {
+      onNavigate('arqueos');
+    }
+  };
+
   const metrics = useMemo(() => {
-    const { inventarios, comprobantes, totalItems } = snapshot;
+    const { inventarios, comprobantes, arqueos, totalItems } = snapshot;
 
     const pendientes = [];
     const realizados = [];
@@ -185,6 +219,48 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
     const baseAvance = pendientes.length + realizados.length;
     const pctAvance =
       baseAvance > 0 ? Math.round((realizados.length / baseAvance) * 100) : 0;
+
+    // Coordinación de arqueos
+    const arqPendientes = [];
+    const arqRealizados = [];
+    const arqCancelados = [];
+    const arqVencidos = [];
+    const arqHoy = [];
+    const arqueosPorFecha = new Map();
+    let arqSinAsignar = 0;
+    let arqConfirmados = 0;
+    let arqConAdjunto = 0;
+
+    arqueos.forEach((arq) => {
+      const fecha = arq.fecha || '';
+      if (fecha) {
+        const list = arqueosPorFecha.get(fecha) || [];
+        list.push(arq);
+        arqueosPorFecha.set(fecha, list);
+      }
+
+      if (arq.respaldoBlob instanceof Blob) arqConAdjunto += 1;
+
+      if (arq.estado === 'realizado') {
+        arqRealizados.push(arq);
+      } else if (arq.estado === 'cancelado') {
+        arqCancelados.push(arq);
+      } else {
+        arqPendientes.push(arq);
+        if (arq.confirmado) arqConfirmados += 1;
+        if (isArqueoSinAsignar(arq)) arqSinAsignar += 1;
+        if (fecha && fecha < hoyISO) arqVencidos.push(arq);
+        if (fecha === hoyISO) arqHoy.push(arq);
+      }
+    });
+
+    const arqVencidosOrdenados = [...arqVencidos].sort(sortAsc);
+    const arqHoyOrdenados = [...arqHoy].sort(sortAsc);
+    const proximosArqueos = [...arqPendientes]
+      .filter((a) => (a.fecha || '') >= hoyISO)
+      .sort(sortAsc)
+      .slice(0, 5);
+    const todosArqueosPendientes = [...arqPendientes].sort(sortAsc).slice(0, 5);
 
     // Comprobantes por moneda y período
     const totalesMesActual = new Map();
@@ -239,15 +315,21 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
         ? Math.round(((gastoPYGMes - gastoPYGAnterior) / gastoPYGAnterior) * 100)
         : null;
 
-    // Próximos 7 días para tira semanal
+    // Próximos 7 días para tira semanal (visitas + arqueos)
     const weekDays = getNextDays(hoyISO, 7).map((d) => {
       const visitas = visitasPorFecha.get(d.iso) || [];
+      const arqs = arqueosPorFecha.get(d.iso) || [];
+      const eventos = [...visitas, ...arqs];
       return {
         ...d,
-        total: visitas.length,
-        hasPendiente: visitas.some((v) => v.estado === 'pendiente'),
-        hasRealizado: visitas.some((v) => v.estado === 'realizado'),
-        hasCancelado: visitas.some((v) => v.estado === 'cancelado'),
+        invCount: visitas.length,
+        arqCount: arqs.length,
+        total: eventos.length,
+        hasPendiente: eventos.some(
+          (ev) => ev.estado !== 'realizado' && ev.estado !== 'cancelado'
+        ),
+        hasRealizado: eventos.some((ev) => ev.estado === 'realizado'),
+        hasCancelado: eventos.some((ev) => ev.estado === 'cancelado'),
       };
     });
 
@@ -273,6 +355,17 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
       proximasVisitas,
       todasPendientes,
       pctAvance,
+      totalArqueos: arqueos.length,
+      arqPendientesCount: arqPendientes.length,
+      arqRealizadosCount: arqRealizados.length,
+      arqCanceladosCount: arqCancelados.length,
+      arqVencidosOrdenados,
+      arqHoyOrdenados,
+      proximosArqueos,
+      todosArqueosPendientes,
+      arqSinAsignar,
+      arqConfirmados,
+      arqConAdjunto,
       totalComprobantes: comprobantes.length,
       countMesActual,
       notasCreditoMes,
@@ -281,7 +374,7 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
       otrasMonedasMes,
       deltaPYG,
       ultimosComprobantes,
-      totalAdjuntos: invConAdjunto + compConAdjunto,
+      totalAdjuntos: invConAdjunto + arqConAdjunto + compConAdjunto,
       invConAdjunto,
       compConAdjunto,
       weekDays,
@@ -293,6 +386,10 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
 
   const listaAgenda =
     agendaMode === 'todas' ? metrics.todasPendientes : metrics.proximasVisitas;
+  const listaArqueos =
+    arqueoMode === 'todos'
+      ? metrics.todosArqueosPendientes
+      : metrics.proximosArqueos;
 
   const pctRealizadosTotal =
     metrics.totalInventarios > 0
@@ -307,6 +404,10 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
       ? (metrics.canceladosCount / metrics.totalInventarios) * 100
       : 0;
 
+  const totalHoy = metrics.deHoyOrdenadas.length + metrics.arqHoyOrdenados.length;
+  const totalVencidos =
+    metrics.vencidasOrdenadas.length + metrics.arqVencidosOrdenados.length;
+
   return (
     <div className="cl-dash">
       {/* Cabecera operativa */}
@@ -318,27 +419,43 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
           </div>
           <h2 className="cl-dash-hero-title">Panel de control local</h2>
           <p className="cl-dash-hero-sub mb-0">
-            {metrics.deHoyOrdenadas.length > 0 ? (
+            {totalHoy > 0 ? (
               <>
-                Tenés <strong>{metrics.deHoyOrdenadas.length}</strong>{' '}
-                {metrics.deHoyOrdenadas.length === 1
-                  ? 'visita agendada para hoy'
-                  : 'visitas agendadas para hoy'}
-                {metrics.vencidasOrdenadas.length > 0
-                  ? ` y ${metrics.vencidasOrdenadas.length} atrasada${
-                      metrics.vencidasOrdenadas.length === 1 ? '' : 's'
+                Tenés{' '}
+                {metrics.deHoyOrdenadas.length > 0 ? (
+                  <>
+                    <strong>{metrics.deHoyOrdenadas.length}</strong>{' '}
+                    {metrics.deHoyOrdenadas.length === 1 ? 'visita' : 'visitas'}
+                  </>
+                ) : null}
+                {metrics.deHoyOrdenadas.length > 0 &&
+                metrics.arqHoyOrdenados.length > 0
+                  ? ' y '
+                  : null}
+                {metrics.arqHoyOrdenados.length > 0 ? (
+                  <>
+                    <strong>{metrics.arqHoyOrdenados.length}</strong>{' '}
+                    {metrics.arqHoyOrdenados.length === 1 ? 'arqueo' : 'arqueos'}
+                  </>
+                ) : null}{' '}
+                coordinados para hoy
+                {totalVencidos > 0
+                  ? ` y ${totalVencidos} ${
+                      totalVencidos === 1 ? 'pendiente atrasado' : 'pendientes atrasados'
                     }.`
                   : '.'}
               </>
-            ) : metrics.vencidasOrdenadas.length > 0 ? (
+            ) : totalVencidos > 0 ? (
               <>
-                No hay visitas hoy, pero hay{' '}
-                <strong>{metrics.vencidasOrdenadas.length}</strong> pendiente
-                {metrics.vencidasOrdenadas.length === 1 ? '' : 's'} de fechas
-                anteriores.
+                No hay eventos hoy, pero tenés{' '}
+                <strong>{totalVencidos}</strong>{' '}
+                {totalVencidos === 1
+                  ? 'pendiente de fecha anterior'
+                  : 'pendientes de fechas anteriores'}
+                .
               </>
             ) : (
-              'Agenda al día. Revisá tus próximos controles o registrá comprobantes del período.'
+              'Agenda al día. Revisá tus coordinaciones de inventario, arqueos o comprobantes del período.'
             )}
           </p>
         </div>
@@ -351,6 +468,14 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
           >
             <i className="bi bi-calendar3 me-1" />
             Inventarios
+          </button>
+          <button
+            type="button"
+            className="btn cl-btn-ghost btn-sm"
+            onClick={() => onNavigate('arqueos')}
+          >
+            <i className="bi bi-cash-coin me-1" />
+            Arqueos
           </button>
           <button
             type="button"
@@ -401,12 +526,41 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
         </div>
       ) : null}
 
+      {metrics.arqVencidosOrdenados.length > 0 ? (
+        <div className="cl-dash-alert cl-dash-alert-warn" role="status">
+          <div className="d-flex align-items-center gap-2 min-w-0">
+            <i className="bi bi-cash-coin flex-shrink-0" />
+            <span className="small">
+              <strong>
+                {metrics.arqVencidosOrdenados.length}{' '}
+                {metrics.arqVencidosOrdenados.length === 1
+                  ? 'arqueo atrasado'
+                  : 'arqueos atrasados'}
+              </strong>{' '}
+              — el más antiguo es del{' '}
+              <span className="tabular-nums">
+                {formatearFechaCorta(metrics.arqVencidosOrdenados[0].fecha)}
+              </span>
+              .
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn cl-btn-ghost btn-sm flex-shrink-0"
+            onClick={() => handleOpenArqueo(metrics.arqVencidosOrdenados[0])}
+          >
+            Revisar
+            <i className="bi bi-arrow-right ms-1" />
+          </button>
+        </div>
+      ) : null}
+
       {metrics.deHoyOrdenadas.length > 0 ? (
         <div className="cl-dash-alert cl-dash-alert-today" role="status">
           <div className="d-flex align-items-center gap-2 min-w-0">
             <i className="bi bi-calendar-check-fill flex-shrink-0" />
             <span className="small text-truncate">
-              <strong>Hoy:</strong> {metrics.deHoyOrdenadas[0].titulo}
+              <strong>Hoy (inventario):</strong> {metrics.deHoyOrdenadas[0].titulo}
               {metrics.deHoyOrdenadas[0].hora
                 ? ` · ${metrics.deHoyOrdenadas[0].hora} hs`
                 : ''}
@@ -419,6 +573,36 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
             type="button"
             className="btn cl-btn-accent btn-sm flex-shrink-0"
             onClick={() => onOpenInventario(metrics.deHoyOrdenadas[0])}
+          >
+            Abrir
+          </button>
+        </div>
+      ) : null}
+
+      {metrics.arqHoyOrdenados.length > 0 ? (
+        <div className="cl-dash-alert cl-dash-alert-today" role="status">
+          <div className="d-flex align-items-center gap-2 min-w-0">
+            <i className="bi bi-people-fill flex-shrink-0" />
+            <span className="small text-truncate">
+              <strong>Hoy (arqueo):</strong>{' '}
+              {metrics.arqHoyOrdenados[0].titulo ||
+                metrics.arqHoyOrdenados[0].caja ||
+                'Arqueo'}
+              {metrics.arqHoyOrdenados[0].hora
+                ? ` · ${metrics.arqHoyOrdenados[0].hora} hs`
+                : ''}
+              {getArqueoEquipo(metrics.arqHoyOrdenados[0])
+                ? ` · Va: ${getArqueoEquipo(metrics.arqHoyOrdenados[0])}`
+                : ' · Sin asignar'}
+              {metrics.arqHoyOrdenados.length > 1
+                ? ` (+${metrics.arqHoyOrdenados.length - 1} más)`
+                : ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn cl-btn-accent btn-sm flex-shrink-0"
+            onClick={() => handleOpenArqueo(metrics.arqHoyOrdenados[0])}
           >
             Abrir
           </button>
@@ -510,14 +694,14 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
 
       {/* Bento principal: 2 columnas en escritorio */}
       <div className="cl-dash-grid">
-        {/* Columna izquierda: Tira de 7 días + Agenda */}
+        {/* Columna izquierda: Tira de 7 días + Agenda inventarios + Coordinación arqueos */}
         <div className="d-flex flex-column gap-3 min-w-0">
           <section className="cl-card p-3 p-md-4 d-flex flex-column gap-3">
             <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap">
               <div>
                 <h3 className="fs-6 fw-semibold mb-0">Próximos 7 días</h3>
                 <p className="text-muted-cl small mb-0">
-                  Tocá un día para abrirlo en el calendario
+                  Inventarios y arqueos coordinados — tocá un día para verlo
                 </p>
               </div>
               <button
@@ -531,33 +715,40 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
             </div>
 
             <div className="cl-dash-week-strip">
-              {metrics.weekDays.map((day) => (
-                <button
-                  key={day.iso}
-                  type="button"
-                  className={`cl-dash-day ${day.isToday ? 'is-today' : ''} ${
-                    day.total > 0 ? 'has-visits' : ''
-                  }`}
-                  onClick={() => onOpenDate(day.iso)}
-                  aria-label={`Ver ${day.iso}, ${day.total} visitas`}
-                >
-                  <span className="cl-dash-day-wk">{day.weekday}</span>
-                  <span className="cl-dash-day-num tabular-nums">
-                    {day.dayNum}
-                  </span>
-                  <div className="cl-dash-day-dots">
-                    {day.hasPendiente ? (
-                      <span className="cl-dash-dot pending" />
-                    ) : null}
-                    {day.hasRealizado ? (
-                      <span className="cl-dash-dot done" />
-                    ) : null}
-                    {day.hasCancelado ? (
-                      <span className="cl-dash-dot cancel" />
-                    ) : null}
-                  </div>
-                </button>
-              ))}
+              {metrics.weekDays.map((day) => {
+                const detailLabel =
+                  day.arqCount > 0
+                    ? `${day.invCount} visitas, ${day.arqCount} arqueos`
+                    : `${day.invCount} visitas`;
+                return (
+                  <button
+                    key={day.iso}
+                    type="button"
+                    className={`cl-dash-day ${day.isToday ? 'is-today' : ''} ${
+                      day.total > 0 ? 'has-visits' : ''
+                    }`}
+                    onClick={() => onOpenDate(day.iso)}
+                    title={detailLabel}
+                    aria-label={`Ver ${day.iso}, ${detailLabel}`}
+                  >
+                    <span className="cl-dash-day-wk">{day.weekday}</span>
+                    <span className="cl-dash-day-num tabular-nums">
+                      {day.dayNum}
+                    </span>
+                    <div className="cl-dash-day-dots">
+                      {day.hasPendiente ? (
+                        <span className="cl-dash-dot pending" />
+                      ) : null}
+                      {day.hasRealizado ? (
+                        <span className="cl-dash-dot done" />
+                      ) : null}
+                      {day.hasCancelado ? (
+                        <span className="cl-dash-dot cancel" />
+                      ) : null}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </section>
 
@@ -617,7 +808,7 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
             ) : (
               <div className="d-flex flex-column gap-2">
                 {listaAgenda.map((inv) => {
-                  const rel = getRelativeBadge(inv.fecha, hoyISO);
+                  const rel = getRelativeBadge(inv.fecha, hoyISO, 'Atrasada');
                   const hasFile = inv.respaldoBlob instanceof Blob;
                   return (
                     <button
@@ -659,6 +850,166 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
                         <i className="bi bi-geo-alt text-accent me-1" />
                         {inv.lugar}
                         {inv.solicitadoPor ? ` · Pidió: ${inv.solicitadoPor}` : ''}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="cl-card p-3 p-md-4 d-flex flex-column gap-3">
+            <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+              <div>
+                <h3 className="fs-6 fw-semibold mb-0">Coordinación de arqueos</h3>
+                <p className="text-muted-cl small mb-0">
+                  {arqueoMode === 'proximos'
+                    ? 'Asignaciones pendientes desde hoy'
+                    : 'Incluye atrasados y próximos'}
+                </p>
+              </div>
+
+              <div className="d-flex align-items-center gap-2 flex-wrap">
+                <div className="cl-dash-seg">
+                  <button
+                    type="button"
+                    className={`cl-dash-seg-btn ${
+                      arqueoMode === 'proximos' ? 'active' : ''
+                    }`}
+                    onClick={() => setArqueoMode('proximos')}
+                  >
+                    Próximos
+                  </button>
+                  <button
+                    type="button"
+                    className={`cl-dash-seg-btn ${
+                      arqueoMode === 'todos' ? 'active' : ''
+                    }`}
+                    onClick={() => setArqueoMode('todos')}
+                  >
+                    Todos ({metrics.arqPendientesCount})
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="btn cl-btn-ghost btn-sm"
+                  onClick={() => onNavigate('arqueos')}
+                >
+                  Ver todos
+                </button>
+              </div>
+            </div>
+
+            {metrics.totalArqueos > 0 ? (
+              <div className="d-flex flex-wrap gap-1 tabular-nums">
+                <span className="cl-meta-pill">
+                  <i className="bi bi-check2-circle text-accent me-1" />
+                  {metrics.arqRealizadosCount} realizados
+                </span>
+                <span className="cl-meta-pill">
+                  <i className="bi bi-patch-check text-accent me-1" />
+                  {metrics.arqConfirmados} confirmados
+                </span>
+                {metrics.arqSinAsignar > 0 ? (
+                  <span className="cl-meta-pill text-warning">
+                    <i className="bi bi-person-exclamation me-1" />
+                    {metrics.arqSinAsignar} sin asignar
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
+            {listaArqueos.length === 0 ? (
+              <div className="cl-dash-empty">
+                <i className="bi bi-people" />
+                <div className="fw-semibold small text-white">
+                  {arqueoMode === 'proximos'
+                    ? 'No tenés arqueos próximos'
+                    : 'No tenés arqueos pendientes'}
+                </div>
+                <p className="cl-micro-text mb-2">
+                  Coordiná fechas, sucursales y qué auditor asistirá a cada arqueo.
+                </p>
+                <button
+                  type="button"
+                  className="btn cl-btn-accent btn-sm"
+                  onClick={() => onNavigate('arqueos')}
+                >
+                  Coordinar arqueos
+                </button>
+              </div>
+            ) : (
+              <div className="d-flex flex-column gap-2">
+                {listaArqueos.map((arq) => {
+                  const rel = getRelativeBadge(arq.fecha, hoyISO, 'Atrasado');
+                  const equipo = getArqueoEquipo(arq);
+                  const sinAsignar = isArqueoSinAsignar(arq);
+                  const hasFile = arq.respaldoBlob instanceof Blob;
+                  const turnoLbl = formatTurnoLabel(arq.turno);
+
+                  return (
+                    <button
+                      key={arq.id}
+                      type="button"
+                      className="cl-visit-card"
+                      onClick={() => handleOpenArqueo(arq)}
+                    >
+                      <div className="d-flex align-items-center justify-content-between gap-2 w-100 flex-wrap">
+                        <span className="cl-visit-time-pill tabular-nums">
+                          <i className="bi bi-calendar3" />
+                          {formatearFechaCorta(arq.fecha)}
+                          {arq.hora ? ` · ${arq.hora} hs` : ''}
+                          {turnoLbl ? ` · ${turnoLbl}` : ''}
+                        </span>
+                        <div className="d-flex align-items-center gap-1 flex-wrap">
+                          {hasFile ? (
+                            <span
+                              className="cl-dash-clip"
+                              title="Tiene respaldo adjunto"
+                            >
+                              <i className="bi bi-paperclip" />
+                            </span>
+                          ) : null}
+                          {arq.confirmado ? (
+                            <span className="badge rounded-pill badge-estado-realizado">
+                              Confirmado
+                            </span>
+                          ) : null}
+                          {sinAsignar ? (
+                            <span className="badge rounded-pill badge-estado-pendiente">
+                              Sin asignar
+                            </span>
+                          ) : null}
+                          {rel ? (
+                            <span className={`cl-dash-rel-badge ${rel.cls}`}>
+                              {rel.label}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div className="fw-semibold small text-break">
+                        {arq.titulo || arq.caja || 'Arqueo'}
+                      </div>
+
+                      <div className="cl-micro-text text-secondary">
+                        <i className="bi bi-geo-alt text-accent me-1" />
+                        {arq.cliente ? `${arq.cliente} · ` : ''}
+                        {arq.lugar || 'Sin ubicación'}
+                      </div>
+
+                      <div
+                        className={`cl-micro-text ${
+                          sinAsignar ? 'text-warning' : 'text-secondary'
+                        }`}
+                      >
+                        <i
+                          className={`bi ${
+                            sinAsignar ? 'bi-person-exclamation' : 'bi-person-check text-accent'
+                          } me-1`}
+                        />
+                        {sinAsignar ? 'Sin auditor asignado' : `Va: ${equipo}`}
+                        {arq.solicitadoPor ? ` · Pidió: ${arq.solicitadoPor}` : ''}
                       </div>
                     </button>
                   );
@@ -762,7 +1113,11 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
                 </div>
               </div>
 
-              <div className="cl-dash-bars" role="img" aria-label="Actividad de los últimos 6 meses">
+              <div
+                className="cl-dash-bars"
+                role="img"
+                aria-label="Actividad de los últimos 6 meses"
+              >
                 {metrics.meses.map((m) => {
                   const val = chartMode === 'gasto' ? m.gastoPYG : m.visitas;
                   const max =
@@ -949,8 +1304,9 @@ function InicioView({ onNavigate, onOpenInventario, onOpenDate }) {
                 </div>
                 <div className="cl-micro-text tabular-nums text-truncate">
                   {metrics.totalAdjuntos}{' '}
-                  {metrics.totalAdjuntos === 1 ? 'archivo adjunto' : 'archivos adjuntos'}{' '}
-                  ({metrics.invConAdjunto} inv. · {metrics.compConAdjunto} comp.)
+                  {metrics.totalAdjuntos === 1 ? 'adjunto' : 'adjuntos'} (
+                  {metrics.invConAdjunto} inv. · {metrics.arqConAdjunto} arq. ·{' '}
+                  {metrics.compConAdjunto} comp.)
                 </div>
               </div>
             </div>

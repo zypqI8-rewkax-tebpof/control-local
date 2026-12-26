@@ -1,40 +1,11 @@
-import { db } from '../db/database';
+import {
+  BACKUP_APP_ID,
+  BACKUP_FORMAT_VERSION,
+  blobToDataUrl,
+  dataUrlToBlob,
+  db,
+} from '../db/database';
 import { descargarBlob } from './formatters';
-
-const BACKUP_FORMAT_VERSION = 1;
-const BACKUP_APP_ID = 'control-local';
-
-function blobToDataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(new Error('No se pudo leer el archivo adjunto.'));
-    reader.readAsDataURL(blob);
-  });
-}
-
-function dataUrlToBlob(dataUrl, fallbackType = 'application/octet-stream') {
-  if (!dataUrl || typeof dataUrl !== 'string') return null;
-  const commaIndex = dataUrl.indexOf(',');
-  if (commaIndex === -1) return null;
-
-  const meta = dataUrl.slice(0, commaIndex);
-  const base64 = dataUrl.slice(commaIndex + 1);
-  const mimeMatch = meta.match(/data:([^;]+);base64/i);
-  const mimeType = mimeMatch ? mimeMatch[1] : fallbackType;
-
-  try {
-    const binary = atob(base64);
-    const len = binary.length;
-    const bytes = new Uint8Array(len);
-    for (let i = 0; i < len; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return new Blob([bytes], { type: mimeType });
-  } catch {
-    return null;
-  }
-}
 
 function formatTimestampForFile(date = new Date()) {
   const y = date.getFullYear();
@@ -46,11 +17,14 @@ function formatTimestampForFile(date = new Date()) {
 }
 
 export async function obtenerEstadisticasAlmacenamiento() {
-  const [inventarios, itemsCount, comprobantes] = await Promise.all([
-    db.inventarios.toArray(),
-    db.inventarioItems.count(),
-    db.comprobantes.toArray(),
-  ]);
+  const [inventarios, itemsCount, comprobantes, arqueosCount, ultimoRespaldoRow] =
+    await Promise.all([
+      db.inventarios.toArray(),
+      db.inventarioItems.count(),
+      db.comprobantes.toArray(),
+      db.arqueos.count(),
+      db.config.get('ultimoRespaldo'),
+    ]);
 
   let adjuntosCount = 0;
   let adjuntosBytes = 0;
@@ -93,10 +67,12 @@ export async function obtenerEstadisticasAlmacenamiento() {
     inventarios: inventarios.length,
     inventarioItems: itemsCount,
     comprobantes: comprobantes.length,
+    arqueos: arqueosCount,
     adjuntosCount,
     adjuntosBytes,
     cuota,
     persistente,
+    ultimoRespaldo: ultimoRespaldoRow?.valor || null,
   };
 }
 
@@ -112,12 +88,18 @@ export async function solicitarAlmacenamientoPersistente() {
   }
 }
 
-export async function construirRespaldoJSON({ incluirAdjuntos = true } = {}) {
-  const [inventariosRaw, itemsRaw, comprobantesRaw] = await Promise.all([
-    db.inventarios.toArray(),
-    db.inventarioItems.toArray(),
-    db.comprobantes.toArray(),
-  ]);
+export async function construirRespaldoJSON({
+  incluirAdjuntos = true,
+  actualizarMarcaTiempo = false,
+} = {}) {
+  const [inventariosRaw, itemsRaw, comprobantesRaw, arqueosRaw, configRaw] =
+    await Promise.all([
+      db.inventarios.toArray(),
+      db.inventarioItems.toArray(),
+      db.comprobantes.toArray(),
+      db.arqueos.toArray(),
+      db.config.toArray(),
+    ]);
 
   let totalAdjuntosIncluidos = 0;
 
@@ -177,27 +159,46 @@ export async function construirRespaldoJSON({ incluirAdjuntos = true } = {}) {
     })
   );
 
+  const exportadoEn = new Date().toISOString();
+  let config = configRaw;
+
+  if (actualizarMarcaTiempo) {
+    const registroUltimo = { clave: 'ultimoRespaldo', valor: exportadoEn };
+    await db.config.put(registroUltimo);
+    config = [
+      ...configRaw.filter((entry) => entry?.clave !== 'ultimoRespaldo'),
+      registroUltimo,
+    ];
+  }
+
   return {
     app: BACKUP_APP_ID,
     version: BACKUP_FORMAT_VERSION,
-    exportadoEn: new Date().toISOString(),
+    exportadoEn,
     incluyeAdjuntos: Boolean(incluirAdjuntos),
     resumen: {
       inventarios: inventarios.length,
       inventarioItems: itemsRaw.length,
       comprobantes: comprobantes.length,
+      arqueos: arqueosRaw.length,
+      config: config.length,
       adjuntosIncluidos: totalAdjuntosIncluidos,
     },
     data: {
       inventarios,
       inventarioItems: itemsRaw,
       comprobantes,
+      arqueos: arqueosRaw,
+      config,
     },
   };
 }
 
 export async function descargarRespaldoJSON({ incluirAdjuntos = true } = {}) {
-  const payload = await construirRespaldoJSON({ incluirAdjuntos });
+  const payload = await construirRespaldoJSON({
+    incluirAdjuntos,
+    actualizarMarcaTiempo: true,
+  });
   const jsonText = JSON.stringify(payload);
   const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
   const suffix = incluirAdjuntos ? '' : '-sin-adjuntos';
@@ -206,6 +207,7 @@ export async function descargarRespaldoJSON({ incluirAdjuntos = true } = {}) {
   return {
     filename,
     bytes: blob.size,
+    exportadoEn: payload.exportadoEn,
     resumen: payload.resumen,
   };
 }
@@ -230,7 +232,15 @@ export async function leerYValidarRespaldoJSON(file) {
     return { ok: false, error: 'Estructura de respaldo inválida.' };
   }
 
-  const data = parsed.data || parsed;
+  if (parsed.app && parsed.app !== BACKUP_APP_ID) {
+    return {
+      ok: false,
+      error: 'El archivo no corresponde a un respaldo de Control Local.',
+    };
+  }
+
+  // Compatible con v1/v2 (`data`), v3 (`datos`) o colecciones en raíz
+  const data = parsed.data || parsed.datos || parsed;
   if (
     !Array.isArray(data.inventarios) ||
     !Array.isArray(data.inventarioItems) ||
@@ -243,9 +253,18 @@ export async function leerYValidarRespaldoJSON(file) {
     };
   }
 
+  const arqueos = Array.isArray(data.arqueos) ? data.arqueos : [];
+  const config = Array.isArray(data.config)
+    ? data.config.filter((entry) => entry && typeof entry.clave === 'string')
+    : [];
+
   const adjuntosEnArchivo =
-    data.inventarios.filter((inv) => Boolean(inv?.respaldoBase64)).length +
-    data.comprobantes.filter((comp) => Boolean(comp?.adjuntoBase64)).length;
+    data.inventarios.filter(
+      (inv) => typeof inv?.respaldoBase64 === 'string' && inv.respaldoBase64.length > 0
+    ).length +
+    data.comprobantes.filter(
+      (comp) => typeof comp?.adjuntoBase64 === 'string' && comp.adjuntoBase64.length > 0
+    ).length;
 
   return {
     ok: true,
@@ -260,6 +279,8 @@ export async function leerYValidarRespaldoJSON(file) {
         inventarios: data.inventarios,
         inventarioItems: data.inventarioItems,
         comprobantes: data.comprobantes,
+        arqueos,
+        config,
       },
     },
     preview: {
@@ -268,22 +289,26 @@ export async function leerYValidarRespaldoJSON(file) {
       inventarios: data.inventarios.length,
       inventarioItems: data.inventarioItems.length,
       comprobantes: data.comprobantes.length,
+      arqueos: arqueos.length,
+      config: config.length,
       adjuntos: adjuntosEnArchivo,
-      appValida: !parsed.app || parsed.app === BACKUP_APP_ID,
+      appValida: parsed.app === BACKUP_APP_ID,
     },
   };
 }
 
 export async function restaurarRespaldoJSON(payload, { modo = 'combinar' } = {}) {
-  const rawInv = Array.isArray(payload?.data?.inventarios)
-    ? payload.data.inventarios
+  const source = payload?.data || payload?.datos || payload || {};
+
+  const rawInv = Array.isArray(source.inventarios) ? source.inventarios : [];
+  const rawItems = Array.isArray(source.inventarioItems) ? source.inventarioItems : [];
+  const rawComp = Array.isArray(source.comprobantes) ? source.comprobantes : [];
+  const rawArqueos = Array.isArray(source.arqueos) ? source.arqueos : [];
+  const rawConfig = Array.isArray(source.config)
+    ? source.config.filter((entry) => entry && typeof entry.clave === 'string')
     : [];
-  const rawItems = Array.isArray(payload?.data?.inventarioItems)
-    ? payload.data.inventarioItems
-    : [];
-  const rawComp = Array.isArray(payload?.data?.comprobantes)
-    ? payload.data.comprobantes
-    : [];
+
+  let adjuntosFallidos = 0;
 
   // Convertimos los Base64 a Blob ANTES de abrir la transacción IndexedDB
   const preparedInv = rawInv.map((inv) => {
@@ -297,6 +322,10 @@ export async function restaurarRespaldoJSON(payload, { modo = 'combinar' } = {})
     const blob = base64
       ? dataUrlToBlob(base64, rest.respaldoTipo || 'application/octet-stream')
       : null;
+
+    if (base64 && !blob) {
+      adjuntosFallidos += 1;
+    }
 
     return {
       oldId,
@@ -329,6 +358,10 @@ export async function restaurarRespaldoJSON(payload, { modo = 'combinar' } = {})
       ? dataUrlToBlob(base64, rest.adjuntoTipo || 'application/octet-stream')
       : null;
 
+    if (base64 && !blob) {
+      adjuntosFallidos += 1;
+    }
+
     return {
       oldInvId,
       record: {
@@ -341,84 +374,122 @@ export async function restaurarRespaldoJSON(payload, { modo = 'combinar' } = {})
     };
   });
 
+  const preparedArqueos = rawArqueos.map((arq) => {
+    const rest = { ...arq };
+    delete rest.id;
+    return rest;
+  });
+
   const idMap = new Map();
+  let itemsRestaurados = 0;
+  let itemsOmitidos = 0;
+  let configRestaurados = 0;
 
   await db.transaction(
     'rw',
-    db.inventarios,
-    db.inventarioItems,
-    db.comprobantes,
+    [db.inventarios, db.inventarioItems, db.comprobantes, db.arqueos, db.config],
     async () => {
       if (modo === 'reemplazar') {
         await db.inventarioItems.clear();
         await db.comprobantes.clear();
         await db.inventarios.clear();
+        await db.arqueos.clear();
+        if (rawConfig.length > 0) {
+          await db.config.clear();
+        }
       }
 
       for (let i = 0; i < preparedInv.length; i += 1) {
         const entry = preparedInv[i];
         const newId = await db.inventarios.add(entry.record);
-        if (entry.oldId !== undefined && entry.oldId !== null) {
-          idMap.set(entry.oldId, newId);
+        if (entry.oldId !== undefined && entry.oldId !== null && entry.oldId !== '') {
+          idMap.set(String(entry.oldId), newId);
         }
       }
 
       const itemsToAdd = [];
       for (let i = 0; i < preparedItems.length; i += 1) {
         const entry = preparedItems[i];
-        const mappedInvId =
-          entry.oldInvId !== undefined && entry.oldInvId !== null
-            ? idMap.get(entry.oldInvId)
-            : null;
-        if (mappedInvId) {
+        const hasOldInvId =
+          entry.oldInvId !== undefined && entry.oldInvId !== null && entry.oldInvId !== '';
+        const mappedInvId = hasOldInvId ? idMap.get(String(entry.oldInvId)) : null;
+
+        if (mappedInvId !== undefined && mappedInvId !== null) {
           itemsToAdd.push({
             ...entry.record,
             inventarioId: mappedInvId,
           });
+        } else {
+          itemsOmitidos += 1;
         }
       }
+
       if (itemsToAdd.length > 0) {
         await db.inventarioItems.bulkAdd(itemsToAdd);
+        itemsRestaurados = itemsToAdd.length;
       }
 
       const compToAdd = preparedComp.map((entry) => {
-        const mappedInvId =
-          entry.oldInvId !== undefined && entry.oldInvId !== null
-            ? idMap.get(entry.oldInvId) ?? null
-            : null;
+        const hasOldInvId =
+          entry.oldInvId !== undefined && entry.oldInvId !== null && entry.oldInvId !== '';
+        const mappedInvId = hasOldInvId
+          ? (idMap.get(String(entry.oldInvId)) ?? null)
+          : null;
         return {
           ...entry.record,
           inventarioId: mappedInvId,
         };
       });
+
       if (compToAdd.length > 0) {
         await db.comprobantes.bulkAdd(compToAdd);
+      }
+
+      if (preparedArqueos.length > 0) {
+        await db.arqueos.bulkAdd(preparedArqueos);
+      }
+
+      if (rawConfig.length > 0) {
+        if (modo === 'reemplazar') {
+          await db.config.bulkPut(rawConfig);
+          configRestaurados = rawConfig.length;
+        } else {
+          const existingKeys = new Set(
+            (await db.config.toArray()).map((entry) => entry.clave)
+          );
+          const toAdd = rawConfig.filter((entry) => !existingKeys.has(entry.clave));
+          if (toAdd.length > 0) {
+            await db.config.bulkPut(toAdd);
+            configRestaurados = toAdd.length;
+          }
+        }
       }
     }
   );
 
   return {
     inventarios: preparedInv.length,
-    inventarioItems: preparedItems.filter(
-      (entry) =>
-        entry.oldInvId !== undefined &&
-        entry.oldInvId !== null &&
-        idMap.has(entry.oldInvId)
-    ).length,
+    inventarioItems: itemsRestaurados,
     comprobantes: preparedComp.length,
+    arqueos: preparedArqueos.length,
+    config: configRestaurados,
+    itemsOmitidos,
+    adjuntosFallidos,
   };
 }
 
-export async function vaciarBaseLocal() {
+export async function vaciarBaseLocal({ incluirConfig = false } = {}) {
   await db.transaction(
     'rw',
-    db.inventarios,
-    db.inventarioItems,
-    db.comprobantes,
+    [db.inventarios, db.inventarioItems, db.comprobantes, db.arqueos, db.config],
     async () => {
       await db.inventarioItems.clear();
       await db.comprobantes.clear();
       await db.inventarios.clear();
+      await db.arqueos.clear();
+      if (incluirConfig) {
+        await db.config.clear();
+      }
     }
   );
 }

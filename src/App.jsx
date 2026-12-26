@@ -5,18 +5,30 @@ import TopBar from './components/TopBar';
 import BottomNav from './components/BottomNav';
 import ToastContainer from './components/ToastContainer';
 import ConfirmModal from './components/ConfirmModal';
+import SplashScreen from './components/SplashScreen';
+import ModuleSkeleton from './components/ModuleSkeleton';
 import InicioView from './views/InicioView';
 import InventariosView from './views/InventariosView';
+import ArqueosView from './views/ArqueosView';
 import ComprobantesView from './views/ComprobantesView';
 import AjustesView from './views/AjustesView';
 import './App.css';
 
 const STORAGE_VIEW_KEY = 'cl_active_view';
-const VALID_VIEWS = new Set(['inicio', 'inventarios', 'comprobantes', 'ajustes']);
+const VALID_VIEWS = new Set([
+  'inicio',
+  'inventarios',
+  'arqueos',
+  'comprobantes',
+  'ajustes',
+]);
+const SPLASH_DURATION_MS = 1150;
+const MODULE_SWITCH_MS = 240;
 
 const VIEW_META = {
   inicio: { title: 'Resumen', subtitle: 'Panel operativo local' },
   inventarios: { title: 'Inventarios', subtitle: 'Calendario de visitas y respaldos' },
+  arqueos: { title: 'Arqueo de Cajas', subtitle: 'Agenda, recuentos y diferencias' },
   comprobantes: { title: 'Comprobantes', subtitle: 'Facturas, tickets y adjuntos' },
   ajustes: { title: 'Ajustes', subtitle: 'Respaldo JSON, Excel, PDF y base local' },
 };
@@ -32,6 +44,8 @@ function getInitialView() {
 
 function App() {
   const [activeView, setActiveView] = useState(getInitialView);
+  const [showSplash, setShowSplash] = useState(true);
+  const [isSwitching, setIsSwitching] = useState(false);
   const [inventarioFocus, setInventarioFocus] = useState({
     date: null,
     visitId: null,
@@ -51,22 +65,38 @@ function App() {
   });
 
   const toastTimersRef = useRef(new Map());
+  const switchTimerRef = useRef(null);
+  const activeViewRef = useRef(activeView);
+
+  useEffect(() => {
+    activeViewRef.current = activeView;
+  }, [activeView]);
 
   const resumen = useLiveQuery(
     async () => {
-      const [allInventarios, totalComprobantes] = await Promise.all([
+      const [allInventarios, totalComprobantes, allArqueos] = await Promise.all([
         db.inventarios.toArray(),
         db.comprobantes.count(),
+        db.arqueos.toArray(),
       ]);
 
       const pendientes = allInventarios.filter((i) => i.estado === 'pendiente').length;
       const realizados = allInventarios.filter((i) => i.estado === 'realizado').length;
+      const arqueosPendientes = allArqueos.filter((a) => a.estado === 'pendiente').length;
+      const arqueosRealizados = allArqueos.filter((a) => a.estado === 'realizado').length;
+      const arqueosConDiferencia = allArqueos.filter(
+        (a) => a.diferencia !== null && a.diferencia !== undefined && a.diferencia !== 0
+      ).length;
 
       return {
         totalInventarios: allInventarios.length,
         pendientes,
         realizados,
         totalComprobantes,
+        totalArqueos: allArqueos.length,
+        arqueosPendientes,
+        arqueosRealizados,
+        arqueosConDiferencia,
       };
     },
     [],
@@ -75,6 +105,10 @@ function App() {
       pendientes: 0,
       realizados: 0,
       totalComprobantes: 0,
+      totalArqueos: 0,
+      arqueosPendientes: 0,
+      arqueosRealizados: 0,
+      arqueosConDiferencia: 0,
     }
   );
 
@@ -96,7 +130,14 @@ function App() {
     return () => {
       timers.forEach((timerId) => clearTimeout(timerId));
       timers.clear();
+      if (switchTimerRef.current) {
+        clearTimeout(switchTimerRef.current);
+      }
     };
+  }, []);
+
+  const handleSplashFinish = useCallback(() => {
+    setShowSplash(false);
   }, []);
 
   const dismissToast = useCallback((id) => {
@@ -110,57 +151,94 @@ function App() {
   }, []);
 
   const showToast = useCallback(
-  (message, type = 'info', duration = 4500) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev, { id, message, type, duration }]);
-    if (duration > 0) {
-      const timerId = setTimeout(() => dismissToast(id), duration);
-      toastTimersRef.current.set(id, timerId);
-    }
-  },
-  [dismissToast]
-);
+    (message, type = 'info', duration = 4500) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev, { id, message, type, duration }]);
+      if (duration > 0) {
+        const timerId = setTimeout(() => dismissToast(id), duration);
+        toastTimersRef.current.set(id, timerId);
+      }
+    },
+    [dismissToast]
+  );
 
-  const navigateTo = useCallback((viewId) => {
-    if (!VALID_VIEWS.has(viewId)) return;
-    if (viewId === 'inventarios') {
-      setInventarioFocus((prev) => ({ date: null, visitId: null, key: prev.key + 1 }));
-    }
+  const transitionToView = useCallback((viewId) => {
+    const isSameView = activeViewRef.current === viewId;
+    activeViewRef.current = viewId;
     setActiveView(viewId);
+
     try {
       window.localStorage.setItem(STORAGE_VIEW_KEY, viewId);
     } catch {
       // Sin acceso a localStorage
     }
+
+    if (isSameView) return;
+
+    if (switchTimerRef.current) {
+      clearTimeout(switchTimerRef.current);
+    }
+
+    setIsSwitching(true);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+
+    switchTimerRef.current = setTimeout(() => {
+      setIsSwitching(false);
+      switchTimerRef.current = null;
+    }, MODULE_SWITCH_MS);
   }, []);
 
-  const openVisitInCalendar = useCallback((inv) => {
-    setInventarioFocus((prev) => ({
-      date: inv.fecha,
-      visitId: inv.id,
-      key: prev.key + 1,
-    }));
-    setActiveView('inventarios');
-    try {
-      window.localStorage.setItem(STORAGE_VIEW_KEY, 'inventarios');
-    } catch {
-      // Sin acceso a localStorage
-    }
-  }, []);
+  const navigateTo = useCallback(
+    (viewId) => {
+      if (!VALID_VIEWS.has(viewId)) return;
 
-  const openDateInCalendar = useCallback((fecha) => {
-    setInventarioFocus((prev) => ({
-      date: fecha,
-      visitId: null,
-      key: prev.key + 1,
-    }));
-    setActiveView('inventarios');
-    try {
-      window.localStorage.setItem(STORAGE_VIEW_KEY, 'inventarios');
-    } catch {
-      // Sin acceso a localStorage
-    }
-  }, []);
+      const wasSameView = activeViewRef.current === viewId;
+
+      if (viewId === 'inventarios') {
+        setInventarioFocus((prev) => ({
+          date: null,
+          visitId: null,
+          key: prev.key + 1,
+        }));
+        if (wasSameView) {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+          return;
+        }
+      }
+
+      if (wasSameView) {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        return;
+      }
+
+      transitionToView(viewId);
+    },
+    [transitionToView]
+  );
+
+  const openVisitInCalendar = useCallback(
+    (inv) => {
+      setInventarioFocus((prev) => ({
+        date: inv.fecha,
+        visitId: inv.id,
+        key: prev.key + 1,
+      }));
+      transitionToView('inventarios');
+    },
+    [transitionToView]
+  );
+
+  const openDateInCalendar = useCallback(
+    (fecha) => {
+      setInventarioFocus((prev) => ({
+        date: fecha,
+        visitId: null,
+        key: prev.key + 1,
+      }));
+      transitionToView('inventarios');
+    },
+    [transitionToView]
+  );
 
   const closeConfirm = useCallback(() => {
     setConfirmState((prev) => ({ ...prev, open: false, onConfirm: null }));
@@ -188,63 +266,92 @@ function App() {
   const currentMeta = VIEW_META[activeView];
 
   return (
-    <div className="cl-app-shell">
-      <TopBar
-        title={currentMeta.title}
-        subtitle={currentMeta.subtitle}
-        isOnline={isOnline}
-      />
+    <>
+      {showSplash ? (
+        <SplashScreen
+          onFinish={handleSplashFinish}
+          duration={SPLASH_DURATION_MS}
+        />
+      ) : null}
 
-      <main className="cl-main">
-        {activeView === 'inicio' ? (
-          <InicioView
-            onNavigate={navigateTo}
-            onOpenInventario={openVisitInCalendar}
-            onOpenDate={openDateInCalendar}
-          />
-        ) : null}
+      <div className="cl-app-shell">
+        <TopBar
+          title={currentMeta.title}
+          subtitle={currentMeta.subtitle}
+          isOnline={isOnline}
+        />
 
-        {activeView === 'inventarios' ? (
-          <InventariosView
-            key={inventarioFocus.key}
-            initialDate={inventarioFocus.date}
-            initialVisitId={inventarioFocus.visitId}
-            showToast={showToast}
-            requestConfirm={requestConfirm}
-          />
-        ) : null}
+        <main className="cl-main">
+          {isSwitching ? (
+            <ModuleSkeleton variant={activeView} />
+          ) : (
+            <div
+              key={
+                activeView === 'inventarios'
+                  ? `inventarios-${inventarioFocus.key}`
+                  : activeView
+              }
+              className="cl-module-enter"
+            >
+              {activeView === 'inicio' ? (
+                <InicioView
+                  onNavigate={navigateTo}
+                  onOpenInventario={openVisitInCalendar}
+                  onOpenDate={openDateInCalendar}
+                />
+              ) : null}
 
-        {activeView === 'comprobantes' ? (
-          <ComprobantesView
-            showToast={showToast}
-            requestConfirm={requestConfirm}
-            onOpenInventario={openVisitInCalendar}
-          />
-        ) : null}
+              {activeView === 'inventarios' ? (
+                <InventariosView
+                  key={inventarioFocus.key}
+                  initialDate={inventarioFocus.date}
+                  initialVisitId={inventarioFocus.visitId}
+                  showToast={showToast}
+                  requestConfirm={requestConfirm}
+                />
+              ) : null}
 
-        {activeView === 'ajustes' ? (
-          <AjustesView showToast={showToast} requestConfirm={requestConfirm} />
-        ) : null}
-      </main>
+              {activeView === 'arqueos' ? (
+                <ArqueosView
+                  showToast={showToast}
+                  requestConfirm={requestConfirm}
+                />
+              ) : null}
 
-      <BottomNav
-        activeView={activeView}
-        onNavigate={navigateTo}
-        counts={resumen}
-      />
+              {activeView === 'comprobantes' ? (
+                <ComprobantesView
+                  showToast={showToast}
+                  requestConfirm={requestConfirm}
+                  onOpenInventario={openVisitInCalendar}
+                />
+              ) : null}
 
-      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+              {activeView === 'ajustes' ? (
+                <AjustesView showToast={showToast} requestConfirm={requestConfirm} />
+              ) : null}
+            </div>
+          )}
+        </main>
 
-      <ConfirmModal
-        open={confirmState.open}
-        title={confirmState.title}
-        message={confirmState.message}
-        confirmLabel={confirmState.confirmLabel}
-        variant={confirmState.variant}
-        onConfirm={handleConfirmAction}
-        onCancel={closeConfirm}
-      />
-    </div>
+        <BottomNav
+          activeView={activeView}
+          onNavigate={navigateTo}
+          counts={resumen}
+        />
+
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+
+        <ConfirmModal
+          open={confirmState.open}
+          title={confirmState.title}
+          message={confirmState.message}
+          confirmLabel={confirmState.confirmLabel}
+          variant={confirmState.variant}
+          onConfirm={handleConfirmAction}
+          onCancel={closeConfirm}
+        />
+      </div>
+    </>
   );
 }
 
